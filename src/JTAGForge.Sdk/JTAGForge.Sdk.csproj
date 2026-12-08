@@ -7,6 +7,7 @@
     <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
     <ProjectReference Include="..\JTAGForge.Cameo\JTAGForge.Cameo.csproj" />
     <ProjectReference Include="..\JTAGForge.Commands\JTAGForge.Commands.csproj" />
+    <ProjectReference Include="..\JTAGForge.Tap\JTAGForge.Tap.csproj" />
     <ProjectReference Include="$(RailwayForgeProject)" />
     <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>

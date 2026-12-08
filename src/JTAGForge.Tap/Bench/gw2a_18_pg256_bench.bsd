@@ -1,0 +1,83 @@
+-- JTAGForge simulated bench model (NOT a vendor BSDL).
+-- A clean-room, hand-written boundary-scan description of a GW2A-LV18PG256-like device used to exercise
+-- SPI-flash style copper tests (CS_N, SCK, MOSI, MISO), a loopback pin pair and a power-enable pin
+-- in the simulator and unit tests. Real bench work must use the vendor BSDL for the exact package.
+
+entity GW2A_LV18PG256_BENCH is
+
+  generic (PHYSICAL_PIN_MAP : string := "PG256");
+
+  port (
+    TCK     : in    bit;
+    TDI     : in    bit;
+    TDO     : out   bit;
+    TMS     : in    bit;
+    CS_N    : inout bit;
+    SCK     : inout bit;
+    MOSI    : inout bit;
+    MISO    : in    bit;
+    LOOP_A  : inout bit;
+    LOOP_B  : inout bit;
+    PWR_EN  : out   bit
+  );
+
+  use STD_1149_1_2001.all;
+
+  constant PG256 : PIN_MAP_STRING :=
+    "TCK    : F1, "  &
+    "TDI    : F2, "  &
+    "TDO    : F3, "  &
+    "TMS    : F4, "  &
+    "CS_N   : L14, " &
+    "SCK    : L16, " &
+    "MOSI   : K14, " &
+    "MISO   : K15, " &
+    "LOOP_A : P1, "  &
+    "LOOP_B : P2, "  &
+    "PWR_EN : M1";
+
+  attribute TAP_SCAN_IN    of TDI : signal is true;
+  attribute TAP_SCAN_OUT   of TDO : signal is true;
+  attribute TAP_SCAN_MODE  of TMS : signal is true;
+  attribute TAP_SCAN_CLOCK of TCK : signal is (20.0e6, BOTH);
+
+  attribute INSTRUCTION_LENGTH of GW2A_LV18PG256_BENCH : entity is 8;
+
+  attribute INSTRUCTION_OPCODE of GW2A_LV18PG256_BENCH : entity is
+    "BYPASS  (11111111), " &
+    "EXTEST  (00000000), " &
+    "SAMPLE  (00000001), " &
+    "PRELOAD (00000010), " &
+    "IDCODE  (00000011)";
+
+  attribute INSTRUCTION_CAPTURE of GW2A_LV18PG256_BENCH : entity is "XXXXXX01";
+
+  attribute IDCODE_REGISTER of GW2A_LV18PG256_BENCH : entity is
+    "0000" &
+    "0000000000000000" &
+    "10000001101" &
+    "1";
+
+  attribute BOUNDARY_LENGTH of GW2A_LV18PG256_BENCH : entity is 18;
+
+  attribute BOUNDARY_REGISTER of GW2A_LV18PG256_BENCH : entity is
+    "0  (BC_1, *,      controlr, 1), " &
+    "1  (BC_1, CS_N,   output3,  X, 0, 1, Z), " &
+    "2  (BC_1, CS_N,   input,    X), " &
+    "3  (BC_1, *,      controlr, 1), " &
+    "4  (BC_1, SCK,    output3,  X, 3, 1, Z), " &
+    "5  (BC_1, SCK,    input,    X), " &
+    "6  (BC_1, *,      controlr, 1), " &
+    "7  (BC_1, MOSI,   output3,  X, 6, 1, Z), " &
+    "8  (BC_1, MOSI,   input,    X), " &
+    "9  (BC_1, MISO,   input,    X), " &
+    "10 (BC_1, *,      controlr, 1), " &
+    "11 (BC_1, LOOP_A, output3,  X, 10, 1, Z), " &
+    "12 (BC_1, LOOP_A, input,    X), " &
+    "13 (BC_1, *,      controlr, 1), " &
+    "14 (BC_1, LOOP_B, output3,  X, 13, 1, Z), " &
+    "15 (BC_1, LOOP_B, input,    X), " &
+    "16 (BC_1, *,      controlr, 1), " &
+    "17 (BC_1, PWR_EN, output3,  X, 16, 1, Z)";
+
+end GW2A_LV18PG256_BENCH;

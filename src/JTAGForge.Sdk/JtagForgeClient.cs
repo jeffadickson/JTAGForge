@@ -1,6 +1,7 @@
 using JTAGForge.Bsdl;
 using JTAGForge.CameoJtag;
 using JTAGForge.Commands;
+using JTAGForge.Tap;
 using RailwayForge;
 
 namespace JTAGForge.Sdk;
@@ -24,6 +25,20 @@ public sealed class JtagForgeClient
 
     /// <summary>Validates a BSDL model.</summary>
     public Result<BsdlModel, JtagError> ValidateBsdl(BsdlModel model) => registry.ValidateBsdl(model);
+
+    /// <summary>Parses BSDL text.</summary>
+    public Result<BsdlSummary, JtagError> ParseBsdl(string bsdlText) => registry.ParseBsdlText(bsdlText);
+
+    /// <summary>Parses a BSDL file inside the workspace root.</summary>
+    public Result<BsdlSummary, JtagError> ParseBsdlFile(string path) => registry.ParseBsdlFile(path);
+
+    /// <summary>Discovers the scan chain on the pinned probe.</summary>
+    public ValueTask<Result<IReadOnlyList<DiscoveredDevice>, JtagError>> ScanChainAsync(CancellationToken cancellationToken = default) =>
+        registry.ScanChainAsync(cancellationToken);
+
+    /// <summary>Samples one device's pins without driving anything.</summary>
+    public ValueTask<Result<PinSampleResult, JtagError>> SamplePinsAsync(int tapIndex = 0, CancellationToken cancellationToken = default) =>
+        registry.SamplePinsAsync(tapIndex, cancellationToken);
 
     /// <summary>Checks whether a pin may be driven.</summary>
     public Result<Unit, JtagError> CheckPinSafety(string pin) => registry.CheckPinSafety(pin);

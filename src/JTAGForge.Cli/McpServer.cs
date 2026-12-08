@@ -12,7 +12,7 @@ namespace JTAGForge.Cli;
 /// </summary>
 internal static class McpServer
 {
-    private static readonly string[] ExposedTools = ["system.info", "cameo.preflight", "pin.check_safety"];
+    private static readonly string[] ExposedTools = ["system.info", "cameo.preflight", "pin.check_safety", "bsdl.parse", "chain.scan", "pin.sample"];
 
     public static async Task<int> RunAsync(JtagCommandRegistry registry, TextReader input, TextWriter output, TextWriter error)
     {
@@ -27,7 +27,7 @@ internal static class McpServer
             JsonNode? response;
             try
             {
-                response = Handle(registry, JsonNode.Parse(line));
+                response = await HandleAsync(registry, JsonNode.Parse(line));
             }
             catch (JsonException ex)
             {
@@ -41,7 +41,7 @@ internal static class McpServer
         return 0;
     }
 
-    private static JsonNode? Handle(JtagCommandRegistry registry, JsonNode? request)
+    private static async Task<JsonNode?> HandleAsync(JtagCommandRegistry registry, JsonNode? request)
     {
         if (request is not JsonObject obj)
             return Error(null, -32600, "Invalid request.");
@@ -69,7 +69,7 @@ internal static class McpServer
             case "tools/list":
                 return Ok(id, new JsonObject { ["tools"] = ToolList(registry) });
             case "tools/call":
-                return Call(registry, id, obj["params"] as JsonObject);
+                return await CallAsync(registry, id, obj["params"] as JsonObject);
             default:
                 return Error(id, -32601, $"Method not found: {method}");
         }
@@ -95,7 +95,7 @@ internal static class McpServer
         return tools;
     }
 
-    private static JsonNode Call(JtagCommandRegistry registry, JsonNode id, JsonObject? p)
+    private static async Task<JsonNode> CallAsync(JtagCommandRegistry registry, JsonNode id, JsonObject? p)
     {
         string? name = p?["name"]?.GetValue<string>();
         if (name is null || !ExposedTools.Contains(name))
@@ -108,7 +108,7 @@ internal static class McpServer
                 args[kv.Key] = kv.Value?.ToString() ?? "";
         }
 
-        var result = registry.Invoke(name, args);
+        var result = await registry.InvokeAsync(name, args);
         bool ok = result.TryGetValue(out string? payload, out JtagError? failure);
         string text = ok ? payload! : JsonSerializer.Serialize(new { code = failure!.Code, message = failure.Message });
         return Ok(id, new JsonObject

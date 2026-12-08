@@ -6,6 +6,7 @@
     <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
     <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
     <ProjectReference Include="..\JTAGForge.Cameo\JTAGForge.Cameo.csproj" />
+    <ProjectReference Include="..\JTAGForge.Tap\JTAGForge.Tap.csproj" />
     <ProjectReference Include="$(LogForgeStaticLoggerProject)" />
     <ProjectReference Include="$(FpgaLoaderAbstractionsProject)" />
     <ProjectReference Include="$(FpgaLoaderTransportsSimulatedProject)" />

@@ -1,0 +1,45 @@
+-- Hand-written IEEE 1149.6 style test fixture (NOT a vendor BSDL).
+-- Exercises: comments, "--" inside strings, string concatenation, vector ports (downto and to),
+-- vector pin maps, shared SAMPLE/PRELOAD opcode, AC cells, DESIGN_WARNING.
+
+library IEEE;
+use STD_1149_1_2001.all;
+use STD_1149_6_2003.all;
+
+entity AC_TEST_DEVICE is
+  generic (PHYSICAL_PIN_MAP : string := "PKG64");
+  port (
+    TCK, TMS, TDI : in bit;
+    TDO           : out bit;
+    DOWN          : inout bit_vector(3 downto 0);
+    UP            : in bit_vector(0 to 1);
+    SER_P, SER_N  : in bit;
+    VDD           : linkage bit
+  );
+
+  constant PKG64 : PIN_MAP_STRING :=
+    "TCK : A1, TMS : A2, TDI : A3, TDO : A4, " &   -- trailing comment ; with punctuation
+    "DOWN : (B1, B2, B3, B4), " &
+    "UP : (C1, C2), " &
+    "SER_P : D1, SER_N : D2, VDD : E1";
+
+  attribute INSTRUCTION_LENGTH of AC_TEST_DEVICE : entity is 5;
+  attribute INSTRUCTION_OPCODE of AC_TEST_DEVICE : entity is
+    "BYPASS (11111), EXTEST (00000, 00100), SAMPLE/PRELOAD (00001), IDCODE (00010)";
+  attribute INSTRUCTION_CAPTURE of AC_TEST_DEVICE : entity is "XXX01";
+  attribute IDCODE_REGISTER of AC_TEST_DEVICE : entity is
+    "XXXX" & "0000000000000001" & "00000001111" & "1";
+  attribute DESIGN_WARNING of AC_TEST_DEVICE : entity is
+    "Pins marked -- are not scannable; see datasheet.";
+  attribute BOUNDARY_LENGTH of AC_TEST_DEVICE : entity is 8;
+  attribute BOUNDARY_REGISTER of AC_TEST_DEVICE : entity is
+    "0 (BC_1, *, controlr, 1), " &
+    "1 (BC_1, DOWN(3), output3, X, 0, 1, Z), " &
+    "2 (BC_1, DOWN(3), input, X), " &
+    "3 (BC_1, UP(0), input, X), " &
+    "4 (BC_1, UP(1), input, X), " &
+    "5 (AC_1, SER_P, input, X), " &
+    "6 (AC_1, SER_N, input, X), " &
+    "7 (BC_1, *, internal, X)";
+
+end AC_TEST_DEVICE;

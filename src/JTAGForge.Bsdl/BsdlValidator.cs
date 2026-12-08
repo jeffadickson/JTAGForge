@@ -28,6 +28,18 @@ public static class BsdlValidator
                 () => new JtagError.Validation("instructions", $"Mandatory instruction {name} is missing."));
         }
 
+        if (model.InstructionLength > 0)
+        {
+            foreach (BsdlInstruction instruction in model.Instructions)
+            {
+                bag.Check(instruction.Opcode.Length == model.InstructionLength,
+                    () => new JtagError.Validation("instructions",
+                        $"Opcode for {instruction.Name} has {instruction.Opcode.Length} bits but INSTRUCTION_LENGTH is {model.InstructionLength}."));
+                bag.Check(instruction.Opcode.All(c => c is '0' or '1' or 'X' or 'x'),
+                    () => new JtagError.Validation("instructions", $"Opcode for {instruction.Name} contains characters other than 0, 1 or X."));
+            }
+        }
+
         var seen = new HashSet<int>();
         foreach (BsdlCell cell in model.Cells)
         {

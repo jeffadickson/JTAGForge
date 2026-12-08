@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using FpgaLoader.Abstractions.Transports;
 using JTAGForge.Bsdl;
 using JTAGForge.CameoJtag;
+using JTAGForge.Tap;
 using LogForge.StaticLogger;
 using RailwayForge;
 
@@ -33,6 +35,9 @@ public sealed class JtagCommandRegistry
         [
             new("system.info", "Describe the host, pinned probe and granted capabilities.", JtagCapabilities.ReadOnly),
             new("bsdl.validate", "Validate a BSDL model supplied as JSON.", JtagCapabilities.ReadOnly),
+            new("bsdl.parse", "Parse and validate BSDL text (source) or a BSDL file inside the workspace (path).", JtagCapabilities.ReadOnly),
+            new("chain.scan", "Reset the pinned probe's chain and discover devices by IDCODE/BYPASS.", JtagCapabilities.ReadOnly),
+            new("pin.sample", "Sample a device's boundary register without driving any pin.", JtagCapabilities.ReadOnly),
             new("pin.check_safety", "Check whether a pin or net may be driven.", JtagCapabilities.ReadOnly),
             new("cameo.preflight", "Type-check and hermetically run a Cameo-JTAG script.", JtagCapabilities.ReadOnly),
             new("pin.drive_dryrun", "Authorize and safety-check a pin drive without emitting any TCK edge.", JtagCapabilities.ExtestDrive),
@@ -62,6 +67,52 @@ public sealed class JtagCommandRegistry
                 "bsdl", string.Join("; ", errors.Select(e => e.Message))));
         });
 
+    /// <summary>Parses BSDL text.</summary>
+    public Result<BsdlSummary, JtagError> ParseBsdlText(string bsdlText) =>
+        Run("bsdl.parse", () => BsdlParser.Parse(bsdlText).Map(m => Summarize(m)));
+
+    /// <summary>Parses a BSDL file; the path must resolve inside <see cref="JtagHostContext.WorkspaceRoot"/>.</summary>
+    public Result<BsdlSummary, JtagError> ParseBsdlFile(string path) =>
+        Run("bsdl.parse", () =>
+        {
+            string root = Path.GetFullPath(host.WorkspaceRoot);
+            string full;
+            try
+            {
+                full = Path.GetFullPath(path, root);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return new Result<BsdlSummary, JtagError>(new JtagError.Validation("path", $"Invalid path: {ex.Message}"));
+            }
+
+            string rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+                return new Result<BsdlSummary, JtagError>(new JtagError.Validation("path", "Path is outside the workspace root."));
+            string ext = Path.GetExtension(full);
+            if (!ext.Equals(".bsd", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".bsdl", StringComparison.OrdinalIgnoreCase))
+                return new Result<BsdlSummary, JtagError>(new JtagError.Validation("path", "Only .bsd and .bsdl files may be read."));
+            return BsdlParser.ParseFile(full).Map(m => Summarize(m));
+        });
+
+    /// <summary>Resets the pinned probe and discovers the scan chain.</summary>
+    public async ValueTask<Result<IReadOnlyList<DiscoveredDevice>, JtagError>> ScanChainAsync(CancellationToken cancellationToken = default) =>
+        await RunAsync("chain.scan", async () =>
+        {
+            await using IBatchedJtagTransport transport = host.TransportFactory();
+            return await new JtagChainSession(transport).DiscoverAsync(host.Catalog, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>Samples one device's boundary register (read-only; no pin is driven).</summary>
+    public async ValueTask<Result<PinSampleResult, JtagError>> SamplePinsAsync(int tapIndex = 0, CancellationToken cancellationToken = default) =>
+        await RunAsync("pin.sample", async () =>
+        {
+            await using IBatchedJtagTransport transport = host.TransportFactory();
+            Result<BsrSnapshot, JtagError> sampled = await new JtagChainSession(transport)
+                .SampleAsync(host.Chain, tapIndex, cancellationToken).ConfigureAwait(false);
+            return sampled.Map(s => new PinSampleResult(tapIndex, s.Graph.Model.Entity, s.ReadAllPins()));
+        }).ConfigureAwait(false);
+
     /// <summary>Checks whether <paramref name="pin"/> may be driven.</summary>
     public Result<Unit, JtagError> CheckPinSafety(string pin) =>
         Run("pin.check_safety", () => host.SafetyPolicy.CheckCanDrive(pin));
@@ -76,9 +127,17 @@ public sealed class JtagCommandRegistry
 
     /// <summary>
     /// Invokes a command by identifier with string arguments and returns its JSON payload.
+    /// Synchronous convenience wrapper over <see cref="InvokeAsync"/>.
+    /// </summary>
+    public Result<string, JtagError> Invoke(string commandId, IReadOnlyDictionary<string, string> args) =>
+        InvokeAsync(commandId, args, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Invokes a command by identifier with string arguments and returns its JSON payload.
     /// Adapters (CLI, MCP) use this single entry point.
     /// </summary>
-    public Result<string, JtagError> Invoke(string commandId, IReadOnlyDictionary<string, string> args)
+    public async ValueTask<Result<string, JtagError>> InvokeAsync(
+        string commandId, IReadOnlyDictionary<string, string> args, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(commandId);
         ArgumentNullException.ThrowIfNull(args);
@@ -95,6 +154,20 @@ public sealed class JtagCommandRegistry
                 if (!TryArg(args, "source", out string source, out JtagError? e3)) return e3;
                 args.TryGetValue("fileName", out string? fileName);
                 return ToJson(Preflight(source, fileName ?? "script.cameo"));
+            case "bsdl.parse":
+                if (args.TryGetValue("source", out string? bsdlText) && !string.IsNullOrWhiteSpace(bsdlText))
+                    return ToJson(ParseBsdlText(bsdlText));
+                return TryArg(args, "path", out string bsdlPath, out JtagError? e5) ? ToJson(ParseBsdlFile(bsdlPath)) : e5;
+            case "chain.scan":
+                return ToJson(await ScanChainAsync(cancellationToken).ConfigureAwait(false));
+            case "pin.sample":
+            {
+                int tap = 0;
+                if (args.TryGetValue("tap", out string? tapText) && !int.TryParse(tapText, out tap))
+                    return new JtagError.Validation("tap", $"Argument 'tap' must be an integer, got '{tapText}'.");
+                return ToJson(await SamplePinsAsync(tap, cancellationToken).ConfigureAwait(false));
+            }
+
             case "bsdl.validate":
                 if (!TryArg(args, "model", out string json, out JtagError? e4)) return e4;
                 BsdlModel? model;
@@ -115,21 +188,56 @@ public sealed class JtagCommandRegistry
         }
     }
 
-    private Result<T, JtagError> Run<T>(string id, Func<Result<T, JtagError>> execute)
+    private static BsdlSummary Summarize(BsdlModel m) => new(
+        m.Entity,
+        m.IdCode?.Pattern,
+        m.InstructionLength,
+        m.BoundaryLength,
+        new BsdlCellGraph(m).Pins.Count,
+        m.Instructions.Select(i => i.Name).Distinct().ToList(),
+        m.Supports1149_6,
+        m.DesignWarnings ?? []);
+
+    private JtagCommandDescriptor Authorized(string id, out JtagError? denied)
     {
         JtagCommandDescriptor descriptor = Descriptors.First(d => d.Id == id);
+        denied = (host.GrantedCapabilities & descriptor.RequiredCapabilities) != descriptor.RequiredCapabilities
+            ? new JtagError.Unauthorized(
+                descriptor.RequiredCapabilities.ToString(),
+                $"Command '{id}' requires capability {descriptor.RequiredCapabilities}, which was not granted at startup.")
+            : null;
+        return descriptor;
+    }
+
+    private Result<T, JtagError> Run<T>(string id, Func<Result<T, JtagError>> execute)
+    {
         using var stage = Log.Stage("command." + id);
 
         // Stage 1: authorize against startup-granted capabilities (no escalation at run time).
-        if ((host.GrantedCapabilities & descriptor.RequiredCapabilities) != descriptor.RequiredCapabilities)
-        {
-            return new JtagError.Unauthorized(
-                descriptor.RequiredCapabilities.ToString(),
-                $"Command '{id}' requires capability {descriptor.RequiredCapabilities}, which was not granted at startup.");
-        }
+        Authorized(id, out JtagError? denied);
+        if (denied is not null)
+            return denied;
 
         // Stage 2: execute (safety fence checks are part of the command body).
         return execute();
+    }
+
+    private async ValueTask<Result<T, JtagError>> RunAsync<T>(string id, Func<ValueTask<Result<T, JtagError>>> execute)
+    {
+        using var stage = Log.Stage("command." + id);
+
+        Authorized(id, out JtagError? denied);
+        if (denied is not null)
+            return denied;
+
+        try
+        {
+            return await execute().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new JtagError.Cancelled($"Command '{id}' was cancelled.");
+        }
     }
 
     private Result<T, JtagError> RunValue<T>(string id, Func<T> execute) =>

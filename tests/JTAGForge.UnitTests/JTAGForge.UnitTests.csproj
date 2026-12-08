@@ -4,6 +4,7 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="CsCheck" Version="5.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
@@ -12,9 +13,14 @@
     <ProjectReference Include="..\..\src\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Cameo\JTAGForge.Cameo.csproj" />
+    <ProjectReference Include="..\..\src\JTAGForge.Tap\JTAGForge.Tap.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Commands\JTAGForge.Commands.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Sdk\JTAGForge.Sdk.csproj" />
     <ProjectReference Include="$(RailwayForgeProject)" />
     <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fixtures\*.bsd" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\JTAGForge.Tap\Bench\gw2a_18_pg256_bench.bsd" Link="Fixtures\gw2a_18_pg256_bench.bsd" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

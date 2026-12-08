@@ -8,6 +8,7 @@
     <Project Path="src/JTAGForge.Abstractions/JTAGForge.Abstractions.csproj" />
     <Project Path="src/JTAGForge.Bsdl/JTAGForge.Bsdl.csproj" />
     <Project Path="src/JTAGForge.Cameo/JTAGForge.Cameo.csproj" />
+    <Project Path="src/JTAGForge.Tap/JTAGForge.Tap.csproj" />
     <Project Path="src/JTAGForge.Commands/JTAGForge.Commands.csproj" />
     <Project Path="src/JTAGForge.Sdk/JTAGForge.Sdk.csproj" />
     <Project Path="src/JTAGForge.Cli/JTAGForge.Cli.csproj" />
