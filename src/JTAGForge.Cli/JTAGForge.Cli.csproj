@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>jtagforge</AssemblyName>
+    <RootNamespace>JTAGForge.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
+    <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
+    <ProjectReference Include="..\JTAGForge.Cameo\JTAGForge.Cameo.csproj" />
+    <ProjectReference Include="..\JTAGForge.Commands\JTAGForge.Commands.csproj" />
+    <ProjectReference Include="..\JTAGForge.Sdk\JTAGForge.Sdk.csproj" />
+    <ProjectReference Include="$(RailwayForgeProject)" />
+    <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

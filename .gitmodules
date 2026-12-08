@@ -1,0 +1,6 @@
+[submodule "external/FPGALoader"]
+	path = external/FPGALoader
+	url = https://github.com/jeffadickson/FPGALoader.git
+[submodule "external/Cameo-script"]
+	path = external/Cameo-script
+	url = https://github.com/jeffadickson/Cameo-script.git

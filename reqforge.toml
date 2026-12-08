@@ -1,0 +1,13 @@
+schema_version = 1
+project_name = "JTAGForge"
+
+[specs]
+paths = ["docs/requirements.md"]
+
+[sources]
+paths = ["src", "tests", "library", "formal"]
+
+[evidence]
+trx = ["build/evidence/*.trx"]
+junit = ["build/evidence/*.junit.xml"]
+cobertura = ["build/evidence/coverage.cobertura.xml"]

@@ -1,0 +1,22 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - run: dotnet build JTAGForge.slnx -c Release
+      - run: dotnet test JTAGForge.slnx -c Release --no-build --logger "trx;LogFileName=jtagforge.trx" --results-directory build/evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: build/evidence

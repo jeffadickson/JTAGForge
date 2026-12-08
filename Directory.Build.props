@@ -1,0 +1,25 @@
+<Project>
+  <!-- Strict settings apply only to JTAGForge's own projects, never to git submodules under external/. -->
+  <PropertyGroup Condition="!$(MSBuildProjectDirectory.Contains('external'))">
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>15</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+
+  <!-- Centralized submodule project paths (FPGALoader nests RailwayForge + LogForge; Cameo-script nests SharpUnits). -->
+  <PropertyGroup>
+    <JtagForgeRoot>$(MSBuildThisFileDirectory)</JtagForgeRoot>
+    <RailwayForgeProject>$(JtagForgeRoot)external\FPGALoader\external\RailwayForge\src\RailwayForge\RailwayForge.csproj</RailwayForgeProject>
+    <RailwayForgeAnalyzersProject>$(JtagForgeRoot)external\FPGALoader\external\RailwayForge\src\RailwayForge.Analyzers\RailwayForge.Analyzers.csproj</RailwayForgeAnalyzersProject>
+    <LogForgeStaticLoggerProject>$(JtagForgeRoot)external\FPGALoader\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj</LogForgeStaticLoggerProject>
+    <FpgaLoaderAbstractionsProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj</FpgaLoaderAbstractionsProject>
+    <FpgaLoaderJtagProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Jtag\FpgaLoader.Jtag.csproj</FpgaLoaderJtagProject>
+    <FpgaLoaderTransportsSimulatedProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Transports.Simulated\FpgaLoader.Transports.Simulated.csproj</FpgaLoaderTransportsSimulatedProject>
+    <CameoProject>$(JtagForgeRoot)external\Cameo-script\src\Cameo\Cameo.csproj</CameoProject>
+    <CameoFstProject>$(JtagForgeRoot)external\Cameo-script\src\Cameo.Fst\Cameo.Fst.csproj</CameoFstProject>
+    <SharpUnitsProject>$(JtagForgeRoot)external\Cameo-script\external\SharpUnits\src\SharpUnits\SharpUnits.csproj</SharpUnitsProject>
+  </PropertyGroup>
+</Project>

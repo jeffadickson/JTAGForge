@@ -1,0 +1,9 @@
+bin/
+obj/
+build/
+_site/
+TestResults/
+.reqforge/
+.vs/
+*.user
+*.suo

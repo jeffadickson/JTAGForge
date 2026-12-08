@@ -1,0 +1,33 @@
+{
+  "title": "JTAGForge — Universal Boundary-Scan & External-Chip Test Suite",
+  "version": "0.1.0",
+  "docsDir": "docs",
+  "outputDir": "_site",
+  "requirements": {
+    "specPaths": ["docs/requirements.md"],
+    "reqForgeBundle": "build/evidence/reqforge-bundle.json",
+    "minTier": "T1",
+    "failOnStale": true,
+    "failOnOrphanTraces": true
+  },
+  "api": {
+    "projects": [
+      "src/JTAGForge.Abstractions/JTAGForge.Abstractions.csproj",
+      "src/JTAGForge.Bsdl/JTAGForge.Bsdl.csproj",
+      "src/JTAGForge.Cameo/JTAGForge.Cameo.csproj",
+      "src/JTAGForge.Sdk/JTAGForge.Sdk.csproj"
+    ]
+  },
+  "agentDocs": {
+    "enabled": true,
+    "emitLlmsTxt": true
+  },
+  "navigation": [
+    { "title": "Overview & Quickstart", "path": "index.md" },
+    { "title": "Architecture & Safety Fence", "path": "architecture.md" },
+    { "title": "Cameo-JTAG Language Guide", "path": "cameo-jtag-guide.md" },
+    { "title": "External Chip Library", "path": "device-library.md" },
+    { "title": "CLI & MCP Reference", "path": "cli-and-mcp.md" },
+    { "title": "Requirements & Verification", "path": "requirements.md" }
+  ]
+}
