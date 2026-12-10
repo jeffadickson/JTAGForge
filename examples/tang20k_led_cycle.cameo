@@ -1,0 +1,72 @@
+// Tang Primer 20K Dock — boundary-scan LED cycler in Cameo-JTAG (zero FPGA bitstream needed!)
+//
+// Simulated run:
+//   jtagforge run examples/tang20k_led_cycle.cameo --board tang-primer-20k-dock --enable-extest --json
+//
+// Real hardware run (requires official Gowin GW2A-LV18PG256 .bsd file):
+//   jtagforge run examples/tang20k_led_cycle.cameo --probe ftdi://ft2232/A --bsdl <GW2A-LV18PG256.bsd> --board-file boards/tang-primer-20k-dock.json --enable-extest
+
+@board("tang-primer-20k-dock")
+@safety(forbid = "H11,CLK27")
+@test("tang20k_led_cycle", req = "JF-LANG-001")
+let timing = jtag.configure_timing(6MHz, 3.3V, 500ms)
+jtag.assert_true("timing_ok", timing.isOk(), "configure 6MHz TCK / 3.3V")
+
+// Confirm the 27 MHz oscillator pin (H11) is locked by the safety fence
+jtag.assert_true("clk27_forbidden", !jtag.is_pin_allowed("H11"), "H11 (27 MHz clock) must never be driven")
+
+// Resolve the 6 active-low user LEDs via board aliases (fallback to physical PG256 pins)
+let leds: {string} = {
+    jtag.pin_alias("led0"),
+    jtag.pin_alias("led1"),
+    jtag.pin_alias("led2"),
+    jtag.pin_alias("led3"),
+    jtag.pin_alias("led4"),
+    jtag.pin_alias("led5")
+}
+
+let gpioRes = jtag.gpio(0)
+let summary = match gpioRes {
+    Ok(gpio) => {
+        // Verify driving H11 fails with SAFETY_VIOLATION
+        let clkBlocked = match gpio.write_pin("H11", false) {
+            Ok(_) => false,
+            Err(e) => e.code == "SAFETY_VIOLATION"
+        }
+        jtag.assert_true("clk27_drive_blocked", clkBlocked, "H11 drive rejected by safety fence")
+
+        // Start with all 6 LEDs off (active-low -> drive high)
+        for i = 1, #leds {
+            let _ = gpio.write_pin(leds[i], true)
+        }
+
+        // Cycle through all 6 LEDs for 2 chasing rounds
+        var steps = 0
+        for round = 1, 2 {
+            for i = 1, #leds {
+                let onRes = gpio.write_pin(leds[i], false)
+                jtag.assert_true("led_on_" .. tostring(round) .. "_" .. tostring(i), onRes.isOk(), leds[i])
+                let _ = jtag.sleep(150ms)
+                let _ = gpio.write_pin(leds[i], true)
+                steps = steps + 1
+            }
+        }
+
+        // Sample pushbutton btn0 (T10)
+        let btn0 = gpio.read_pin(jtag.pin_alias("btn0"))
+        jtag.assert_true("btn0_readable", btn0.isOk(), "read btn0 (T10)")
+
+        // Release all 6 LED pins back to Hi-Z
+        for i = 1, #leds {
+            let _ = gpio.release_pin(leds[i])
+        }
+
+        "CYCLED:" .. tostring(steps)
+    },
+    Err(e) => {
+        jtag.assert_true("gpio_open", false, e.code .. ": " .. e.message)
+        "ERR:" .. e.code
+    }
+}
+
+return summary

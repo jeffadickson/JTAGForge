@@ -117,6 +117,8 @@ global record JtagHost
     version: function(): string
     is_pin_allowed: function(pin: string): boolean
     forbid_pin: function(pin: string)
+    pin_alias: function(name: string): string
+    sleep: function(delayMs: number): Result<boolean, JtagErrorInfo>
     configure_timing: function(tckHz: number, ioVoltageV: number, timeoutMs: number): Result<BoardProfile, JtagErrorInfo>
     check_netlist_safety: function(format: string, source: string, refDes: string): Result<NetlistSafetySummary, JtagErrorInfo>
     scan_chain: function(): Result<List<DiscoveredTap>, JtagErrorInfo>

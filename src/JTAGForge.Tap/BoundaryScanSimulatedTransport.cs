@@ -78,6 +78,36 @@ public sealed class BoundaryScanSimulatedTransport : IBatchedJtagTransport
         return transport;
     }
 
+    /// <summary>Loads the embedded clean-room Tang Primer 20K Dock simulated bench BSDL (not a vendor file).</summary>
+    public static BsdlModel LoadTangPrimer20kDockBenchModel()
+    {
+        Assembly asm = typeof(BoundaryScanSimulatedTransport).Assembly;
+        using Stream stream = asm.GetManifestResourceStream("tang_primer_20k_dock_bench.bsd")
+            ?? throw new InvalidOperationException("Embedded Tang Primer 20K Dock bench BSDL is missing.");
+        using var reader = new StreamReader(stream);
+        Result<BsdlModel, JtagError> parsed = BsdlParser.Parse(reader.ReadToEnd());
+        return parsed.TryGetValue(out BsdlModel? model, out JtagError? error)
+            ? model
+            : throw new InvalidOperationException($"Embedded Tang Primer 20K Dock bench BSDL is invalid: {error.Message}");
+    }
+
+    /// <summary>Simulated Tang Primer 20K Dock bench with 6 active-low LEDs (L16..C13), 5 pulled-up buttons, and forbidden CLK27 (H11).</summary>
+    public static BoundaryScanSimulatedTransport CreateTangPrimer20kDockBench()
+    {
+        BsdlModel model = LoadTangPrimer20kDockBenchModel();
+        var tap = new SimulatedBsdlTap("U1", 8, model, 0x0000081Bu);
+        var transport = new BoundaryScanSimulatedTransport([tap]);
+        transport.ExternalInputResolver = (t, port) =>
+        {
+            if (t.DrivenLevel(port) is bool driven)
+                return driven;
+            // Active-low buttons and LEDs pull high when released on the Dock.
+            return port.StartsWith("BTN", StringComparison.OrdinalIgnoreCase)
+                || port.StartsWith("LED", StringComparison.OrdinalIgnoreCase);
+        };
+        return transport;
+    }
+
     /// <summary>Wires an output pin of one device to an input pin of another (or the same) device.</summary>
     public void ConnectLoopback(SimulatedBsdlTap outTap, string outPinOrPort, SimulatedBsdlTap inTap, string inPinOrPort)
     {

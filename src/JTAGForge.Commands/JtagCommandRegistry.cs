@@ -60,6 +60,7 @@ public sealed class JtagCommandRegistry
             new("svf.parse", "Parse and validate SVF text (source) or a workspace-confined .svf file (path).", JtagCapabilities.ReadOnly),
             new("flash.program_nor", "Erase (optional), program, and readback-verify bytes in JEDEC SPI NOR flash (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
             new("flash.program_nand", "Erase block (optional), program page, and readback-verify bytes in SPI NAND flash (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
+            new("probe.scan", "Scan local USB buses for recognized JTAG probes (FTDI MPSSE, CH347, DirtyJTAG, Tang Primer 20K Dock).", JtagCapabilities.ReadOnly),
         ];
     }
 
@@ -97,22 +98,32 @@ public sealed class JtagCommandRegistry
                 .Bind(BsdlParser.ParseFile)
                 .Map(m => Summarize(m)));
 
+    /// <summary>Scans local USB buses for recognized JTAG probes.</summary>
+    public Result<IReadOnlyList<DetectedProbe>, JtagError> ScanUsbProbes() =>
+        Run("probe.scan", HardwareProbeRegistry.ScanUsbProbes);
+
     /// <summary>Resets the pinned probe and discovers the scan chain.</summary>
     public async ValueTask<Result<IReadOnlyList<DiscoveredDevice>, JtagError>> ScanChainAsync(CancellationToken cancellationToken = default) =>
         await RunAsync("chain.scan", async () =>
         {
-            await using IBatchedJtagTransport transport = host.TransportFactory();
-            return await new JtagChainSession(transport).DiscoverAsync(host.Catalog, cancellationToken).ConfigureAwait(false);
+            if (!(await OpenTransportAsync(cancellationToken).ConfigureAwait(false)).TryGetValue(out IBatchedJtagTransport? transport, out JtagError? openErr))
+                return new Result<IReadOnlyList<DiscoveredDevice>, JtagError>(openErr);
+            await using (transport.ConfigureAwait(false))
+                return await new JtagChainSession(transport).DiscoverAsync(host.Catalog, cancellationToken).ConfigureAwait(false);
         }).ConfigureAwait(false);
 
     /// <summary>Samples one device's boundary register (read-only; no pin is driven).</summary>
     public async ValueTask<Result<PinSampleResult, JtagError>> SamplePinsAsync(int tapIndex = 0, CancellationToken cancellationToken = default) =>
         await RunAsync("pin.sample", async () =>
         {
-            await using IBatchedJtagTransport transport = host.TransportFactory();
-            Result<BsrSnapshot, JtagError> sampled = await new JtagChainSession(transport)
-                .SampleAsync(host.Chain, tapIndex, cancellationToken).ConfigureAwait(false);
-            return sampled.Map(s => new PinSampleResult(tapIndex, s.Graph.Model.Entity, s.ReadAllPins()));
+            if (!(await OpenTransportAsync(cancellationToken).ConfigureAwait(false)).TryGetValue(out IBatchedJtagTransport? transport, out JtagError? openErr))
+                return new Result<PinSampleResult, JtagError>(openErr);
+            await using (transport.ConfigureAwait(false))
+            {
+                Result<BsrSnapshot, JtagError> sampled = await new JtagChainSession(transport)
+                    .SampleAsync(host.Chain, tapIndex, cancellationToken).ConfigureAwait(false);
+                return sampled.Map(s => new PinSampleResult(tapIndex, s.Graph.Model.Entity, s.ReadAllPins()));
+            }
         }).ConfigureAwait(false);
 
     /// <summary>Checks whether <paramref name="pin"/> may be driven.</summary>
@@ -195,7 +206,10 @@ public sealed class JtagCommandRegistry
                 if (!string.IsNullOrWhiteSpace(faultSpecs))
                     return new Result<CameoExecutionReport, JtagError>(
                         new JtagError.Validation("fault", $"Fault injection requires a copper-bench host; pinned probe is '{host.ProbeEndpoint}'."));
-                transport = host.TransportFactory();
+                if (!OpenTransportAsync(cancellationToken).AsTask().GetAwaiter().GetResult()
+                    .TryGetValue(out IBatchedJtagTransport? opened, out JtagError? openErr))
+                    return new Result<CameoExecutionReport, JtagError>(openErr);
+                transport = opened;
                 chain = host.Chain;
                 catalog = host.Catalog;
             }
@@ -213,7 +227,8 @@ public sealed class JtagCommandRegistry
                     FstOutputPath: resolvedFst,
                     FstScope: "cameo_jtag",
                     CancellationToken: cancellationToken,
-                    ModulePaths: [host.WorkspaceRoot]);
+                    ModulePaths: [host.WorkspaceRoot],
+                    PinAliases: host.PinAliases);
                 return CameoJtagEngine.Execute(source, fileName, ctx);
             }
             finally
@@ -727,6 +742,9 @@ public sealed class JtagCommandRegistry
                 return ToJson(await ProgramSpiNandPageAsync(page, col, payload, erase, fault, cancellationToken).ConfigureAwait(false));
             }
 
+            case "probe.scan":
+                return ToJson(ScanUsbProbes());
+
             default:
                 return new JtagError.Validation("command", $"Unknown command '{commandId}'.");
         }
@@ -755,6 +773,11 @@ public sealed class JtagCommandRegistry
 
         return full;
     }
+
+    private ValueTask<Result<IBatchedJtagTransport, JtagError>> OpenTransportAsync(CancellationToken ct) =>
+        host.AsyncTransportFactory is not null
+            ? host.AsyncTransportFactory(ct)
+            : ValueTask.FromResult(new Result<IBatchedJtagTransport, JtagError>(host.TransportFactory()));
 
     private Result<VirtualPcbBoard, JtagError> CreateCopperBoard(string? faultSpecs)
     {

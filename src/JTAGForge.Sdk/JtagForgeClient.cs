@@ -35,6 +35,9 @@ public sealed class JtagForgeClient
     /// <summary>Parses a BSDL file inside the workspace root.</summary>
     public Result<BsdlSummary, JtagError> ParseBsdlFile(string path) => registry.ParseBsdlFile(path);
 
+    /// <summary>Scans local USB buses for recognized JTAG probes.</summary>
+    public Result<IReadOnlyList<DetectedProbe>, JtagError> ScanUsbProbes() => registry.ScanUsbProbes();
+
     /// <summary>Discovers the scan chain on the pinned probe.</summary>
     public ValueTask<Result<IReadOnlyList<DiscoveredDevice>, JtagError>> ScanChainAsync(CancellationToken cancellationToken = default) =>
         registry.ScanChainAsync(cancellationToken);

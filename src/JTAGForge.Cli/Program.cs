@@ -15,16 +15,16 @@ using JTAGForge.Commands;
 string[] cliArgs = args;
 if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
 {
-    Console.Error.WriteLine("usage: jtagforge info | bsdl parse <file.bsd> | chain scan | pin sample [--tap N] [--json]");
+    Console.Error.WriteLine("usage: jtagforge info | probe scan | bsdl parse <file.bsd> | chain scan | pin sample [--tap N] [--json]");
     Console.Error.WriteLine("       jtagforge preflight <script.cameo> [--simulate] [--inject-fault <spec>] [--fst <file>] [--json]");
-    Console.Error.WriteLine("       jtagforge run <script.cameo> [--board copper-bench] [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
+    Console.Error.WriteLine("       jtagforge run <script.cameo> [--probe <uri>] [--bsdl <file.bsd>] [--board-file <file.json>] [--clock-hz <hz>] [--board copper-bench|tang-primer-20k-dock] [--enable-extest] [--enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge cameo prelude");
     Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
     Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
     Console.Error.WriteLine("       jtagforge flash program-nor|program-nand --address <addr>|--page <p> [--column <c>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge atpg run|discover-nets|buzz|golden-capture|golden-diff [--algorithm <alg>] [--tap N] [--cycles N] [--svf-out <file>] [--include-connectivity] [--enable-extest] [--inject-fault <spec>] [--json]");
     Console.Error.WriteLine("       jtagforge svf parse <file.svf> [--json]");
-    Console.Error.WriteLine("       jtagforge mcp [--board copper-bench|interconnect-bench] [--simulate] [--enable-extest] [--enable-flash-write]");
+    Console.Error.WriteLine("       jtagforge mcp [--probe <uri>] [--bsdl <file.bsd>] [--board-file <file.json>] [--board copper-bench|interconnect-bench|tang-primer-20k-dock] [--simulate] [--enable-extest] [--enable-flash-write]");
     return cliArgs.Length == 0 ? 2 : 0;
 }
 
@@ -36,6 +36,10 @@ JtagCapabilities granted = JtagCapabilities.ReadOnly;
 int tap = 0;
 int cycles = 4;
 string? board = null;
+string? probeUri = null;
+string? bsdlFile = null;
+string? boardFile = null;
+uint? clockHz = null;
 string? injectFault = null;
 string? fstFile = null;
 string? algorithm = null;
@@ -146,6 +150,27 @@ for (int i = 0; i < cliArgs.Length; i++)
             if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--hex requires a hex byte string."); return 2; }
             flashHex = cliArgs[++i];
             break;
+        case "--probe":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--probe requires a probe URI (e.g. ftdi://ft2232/A, usb://auto, xvc://127.0.0.1:2542)."); return 2; }
+            probeUri = cliArgs[++i];
+            break;
+        case "--bsdl":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--bsdl requires a path to a .bsd/.bsdl file."); return 2; }
+            bsdlFile = cliArgs[++i];
+            break;
+        case "--board-file":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--board-file requires a path to a board JSON file."); return 2; }
+            boardFile = cliArgs[++i];
+            break;
+        case "--clock-hz":
+            if (i + 1 >= cliArgs.Length || !uint.TryParse(cliArgs[++i], out uint parsedClock) || parsedClock == 0)
+            {
+                Console.Error.WriteLine("--clock-hz requires a positive integer.");
+                return 2;
+            }
+
+            clockHz = parsedClock;
+            break;
         default:
             positional.Add(arg);
             break;
@@ -159,7 +184,18 @@ if (positional.Count == 0)
 }
 
 JtagHostContext host;
-if (board is not null)
+if (probeUri is not null || bsdlFile is not null || boardFile is not null)
+{
+    if (!JtagHostContext.FromHardwareConfig(probeUri, bsdlFile, boardFile, granted, clockHz)
+        .TryGetValue(out JtagHostContext? hwHost, out JtagError? cfgErr))
+    {
+        Console.Error.WriteLine($"{cfgErr.Code}: {cfgErr.Message}");
+        return 2;
+    }
+
+    host = hwHost;
+}
+else if (board is not null)
 {
     if (string.Equals(board, "copper-bench", StringComparison.OrdinalIgnoreCase))
     {
@@ -169,13 +205,17 @@ if (board is not null)
     {
         host = JtagHostContext.InterconnectBenchSimulated(granted);
     }
+    else if (string.Equals(board, "tang-primer-20k-dock", StringComparison.OrdinalIgnoreCase))
+    {
+        host = JtagHostContext.TangPrimer20kDockSimulated(granted);
+    }
     else if (string.Equals(board, "tang-primer-20k", StringComparison.OrdinalIgnoreCase))
     {
         host = JtagHostContext.ReadOnlySimulated.WithGranted(granted);
     }
     else
     {
-        Console.Error.WriteLine($"unknown board '{board}'. Use 'copper-bench', 'interconnect-bench', or 'tang-primer-20k'.");
+        Console.Error.WriteLine($"unknown board '{board}'. Use 'copper-bench', 'interconnect-bench', 'tang-primer-20k-dock', or 'tang-primer-20k'.");
         return 2;
     }
 }
@@ -196,6 +236,9 @@ switch (positional[0])
 {
     case "info":
         return Print(await new JtagCommandRegistry(host).InvokeAsync("system.info", new Dictionary<string, string>()), json);
+
+    case "probe" when positional.Count >= 2 && positional[1] == "scan":
+        return Print(await new JtagCommandRegistry(host).InvokeAsync("probe.scan", new Dictionary<string, string>()), json);
 
     case "preflight":
     {

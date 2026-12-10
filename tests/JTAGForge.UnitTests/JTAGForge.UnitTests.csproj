@@ -29,7 +29,9 @@
   <ItemGroup>
     <None Include="Fixtures\*.bsd" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\JTAGForge.Tap\Bench\gw2a_18_pg256_bench.bsd" Link="Fixtures\gw2a_18_pg256_bench.bsd" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\JTAGForge.Tap\Bench\tang_primer_20k_dock_bench.bsd" Link="Fixtures\tang_primer_20k_dock_bench.bsd" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\examples\copper_bringup.cameo" Link="Fixtures\copper_bringup.cameo" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\examples\adc12s101_and_chips.cameo" Link="Fixtures\adc12s101_and_chips.cameo" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\tang20k_led_cycle.cameo" Link="Fixtures\tang20k_led_cycle.cameo" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -26,6 +26,8 @@ execution begins (scripts can narrow the fence, never widen it).
 | `jtag.version()` | ReadOnly | JTAGForge version string |
 | `jtag.is_pin_allowed(pin)` | ReadOnly | Whether the active safety fence allows driving `pin` |
 | `jtag.forbid_pin(pin)` | ReadOnly | Monotonically adds `pin` to the active safety fence |
+| `jtag.pin_alias(name)` | ReadOnly | Resolves board pin aliases from `--board-file` (e.g. `led0` → `L16`) |
+| `jtag.sleep(delay)` | ReadOnly | Compile-time `SharpUnits` delay (e.g. `150ms`; no-op in simulation, real wait on hardware) |
 | `jtag.configure_timing(tckHz, ioVoltageV, timeoutMs)` | ReadOnly | Dimension-checked `SharpUnits` timing/voltage setup (e.g. `10MHz, 3.3V, 250ms`) |
 | `jtag.check_netlist_safety(format, source, refDes)` | ReadOnly | Parses a netlist (`pcbforge`/`ipc356`/`kicad`) and merges locked pins into the active fence |
 | `jtag.scan_chain()` | ReadOnly | Discovers TAP devices by IDCODE/BYPASS |

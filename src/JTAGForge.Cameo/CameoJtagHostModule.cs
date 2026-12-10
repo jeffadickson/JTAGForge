@@ -21,13 +21,15 @@ public sealed class JtagHostModule
     private readonly IReadOnlyList<ChainTap> chain;
     private readonly IReadOnlyList<BsdlModel> catalog;
     private readonly BsrWaveformRecorder? recorder;
+    private readonly bool isSimulated;
+    private readonly IReadOnlyDictionary<string, string> pinAliases;
     private readonly CancellationToken ct;
     private readonly List<CameoTestAssertion> assertions = [];
     private CameoBoardConfig boardConfig;
 
     /// <summary>Creates a read-only preflight host module bound to <paramref name="policy"/>.</summary>
     public JtagHostModule(PinSafetyPolicy policy)
-        : this(policy, JtagCapabilities.ReadOnly, null, null, null, null, "preflight", CancellationToken.None)
+        : this(policy, JtagCapabilities.ReadOnly, null, null, null, null, "preflight", true, null, CancellationToken.None)
     {
     }
 
@@ -39,6 +41,8 @@ public sealed class JtagHostModule
         IReadOnlyList<BsdlModel>? catalog,
         BsrWaveformRecorder? recorder,
         string boardName,
+        bool isSimulated,
+        IReadOnlyDictionary<string, string>? pinAliases,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(initialPolicy);
@@ -48,6 +52,10 @@ public sealed class JtagHostModule
         this.chain = chain ?? [];
         this.catalog = catalog ?? [];
         this.recorder = recorder;
+        this.isSimulated = isSimulated;
+        this.pinAliases = pinAliases is not null
+            ? new Dictionary<string, string>(pinAliases, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         this.ct = ct;
         boardConfig = new CameoBoardConfig(boardName, 1_000_000.0, 3.3, 1000.0);
     }
@@ -57,6 +65,9 @@ public sealed class JtagHostModule
 
     /// <summary>Most recent timing and voltage profile configured by the script.</summary>
     public CameoBoardConfig CurrentConfig => boardConfig;
+
+    /// <summary>Total sleep duration requested by the script via <c>jtag.sleep</c> in milliseconds.</summary>
+    public double TotalSleepMs { get; private set; }
 
     /// <summary>JTAGForge version string.</summary>
     [Expose("version")]
@@ -72,6 +83,27 @@ public sealed class JtagHostModule
     {
         if (!string.IsNullOrWhiteSpace(pin))
             forbidden.Add(pin.Trim());
+    }
+
+    /// <summary>Resolves a board pin alias (e.g. <c>led0</c> -> <c>L16</c>), returning <paramref name="name"/> unchanged when not aliased.</summary>
+    [Expose("pin_alias")]
+    public string PinAlias(string name) =>
+        !string.IsNullOrWhiteSpace(name) && pinAliases.TryGetValue(name.Trim(), out string? resolved) ? resolved : name;
+
+    /// <summary>
+    /// Waits for <paramref name="delayMs"/> (compile-time dimension-checked <c>SharpUnits</c>, e.g. <c>jtag.sleep(150ms)</c>).
+    /// Runs as a fast deterministic no-op on simulated probes and a real delay on hardware probes.
+    /// </summary>
+    [Expose("sleep")]
+    public CameoResult<bool, CameoJtagError> Sleep([Unit("ms")] double delayMs)
+    {
+        if (double.IsNaN(delayMs) || delayMs < 0 || delayMs > 10_000.0)
+            return CameoResult<bool, CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"Sleep duration must be in [0, 10000 ms], got {delayMs} ms."));
+
+        TotalSleepMs += delayMs;
+        if (!isSimulated && delayMs > 0)
+            Task.Delay(TimeSpan.FromMilliseconds(delayMs), ct).GetAwaiter().GetResult();
+        return CameoResult<bool, CameoJtagError>.Ok(true);
     }
 
     /// <summary>

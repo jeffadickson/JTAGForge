@@ -2,8 +2,9 @@
 
 ```text
 jtagforge info [--json]
+jtagforge probe scan [--json]
 jtagforge preflight <script.cameo> [--simulate] [--inject-fault <spec>] [--fst <file>] [--json]
-jtagforge run <script.cameo> [--board copper-bench] [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
+jtagforge run <script.cameo> [--probe <uri>] [--bsdl <file.bsd>] [--board-file <file.json>] [--clock-hz <hz>] [--board copper-bench|tang-primer-20k-dock] [--enable-extest] [--enable-flash-write] [--inject-fault <spec>] [--fst <file>] [--json]
 jtagforge cameo prelude
 jtagforge bsdl parse <file.bsd> [--json]
 jtagforge chain scan [--json]
@@ -28,7 +29,7 @@ read-only unless `--enable-extest` or `--enable-flash-write` is passed.
 Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
 `pin.sample`, `netlist.safety_check`, `copper.verify_spi_nor`, `copper.verify_spi_nand`,
 `copper.verify_onfi_nand`, `copper.scan_i2c`, `atpg.run`, `atpg.discover_nets`, `atpg.buzz`,
-`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`, `flash.program_nor`, `flash.program_nand`.
+`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`, `flash.program_nor`, `flash.program_nand`, `probe.scan`.
 
 ## Phase 1 commands
 
@@ -57,6 +58,20 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 | `svf.parse` | ReadOnly | Parse and validate SVF text (`source`) or a workspace-confined `.svf` file (`path`). |
 | `flash.program_nor` | ExtestDrive + FlashWrite | Erase (optional), program, and byte-verify JEDEC SPI NOR flash. |
 | `flash.program_nand` | ExtestDrive + FlashWrite | Erase block (optional), program page, and byte-verify SPI NAND flash. |
+| `probe.scan` | ReadOnly | Scan local USB buses for recognized JTAG probes (`ftdi://`, `ch347://`, `dirtyjtag://`). |
+
+## Running on a physical Tang Primer 20K Dock (Phase 6)
+
+1. Download the official vendor Gowin `GW2A-LV18PG256` `.bsd` file from Gowin's support database or Gowin EDA install.
+2. Verify USB probe detection and chain IDCODE (`0x0000081B`):
+   ```text
+   jtagforge probe scan --json
+   jtagforge chain scan --probe ftdi://ft2232/A --bsdl <GW2A-LV18PG256.bsd> --json
+   ```
+3. Cycle the 6 active-low user LEDs (`L16, L14, N14, N16, A13, C13`) with the 27 MHz clock (`H11`) and DDR3 pins locked in the safety fence:
+   ```text
+   jtagforge run examples/tang20k_led_cycle.cameo --probe ftdi://ft2232/A --bsdl <GW2A-LV18PG256.bsd> --board-file boards/tang-primer-20k-dock.json --enable-extest
+   ```
 
 By default `jtagforge mcp` pins `simulated://tang-primer-20k`; pass `--board copper-bench`
 to pin `simulated://copper-bench` (and `--enable-extest` to allow `copper.*` tools). The

@@ -45,6 +45,12 @@ Phase 5.5: SPI Modes 0–3 & 3-wire receive-only SPI, generic fence-checked `Bsd
 virtual TI `ADC12S101`, and pluggable Cameo-JTAG `chips/` modules (`adc12s101.cameo`,
 `at24_eeprom.cameo`, `spi_nor_flash.cameo`, plus workspace-local custom chips).
 
-All Phase 1–5.5 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
-bench hardware has been exercised yet.
+Phase 6: real hardware and network JTAG transport wiring via `FPGALoader` (`ftdi://`, `ftdi-legacy://`,
+`ch347://`, `dirtyjtag://`, `xvc://`, `rbb://`, `usb://auto`), `probe.scan`, vendor `--bsdl` and
+`--board-file` loading, `boards/tang-primer-20k-dock.json` (LEDs, buttons, clock/DDR3 safety fence),
+`jtag.sleep(ms)` / `jtag.pin_alias(...)`, and `examples/tang20k_led_cycle.cameo`.
+
+All Phase 1–6 automated test runs are **simulated virtual-PCB and loopback-TCP XVC evidence**;
+physical Tang Primer 20K Dock bench verification requires supplying the official vendor Gowin
+`GW2A-LV18PG256` `.bsd` file via `--bsdl`.
 See [Architecture](architecture.md), [Cameo-JTAG Guide](cameo-jtag-guide.md), [Device Library](device-library.md), [CLI & MCP](cli-and-mcp.md), and [Requirements](requirements.md).

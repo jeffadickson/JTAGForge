@@ -1,0 +1,38 @@
+{
+  "name": "tang-primer-20k-dock",
+  "description": "Sipeed Tang Primer 20K Dock (Gowin GW2A-LV18PG256): 6 active-low user LEDs, 5 pushbuttons, UART, onboard FT2232/BL702 JTAG. Locks 27 MHz clock and DDR3 pins in the safety fence.",
+  "defaultProbe": "ftdi://ft2232/A",
+  "defaultClockHz": 6000000,
+  "targetRefDes": "U1",
+  "expectedIdCodeHex": "0x0000081B",
+  "pinAliases": {
+    "led0": "L16",
+    "led1": "L14",
+    "led2": "N14",
+    "led3": "N16",
+    "led4": "A13",
+    "led5": "C13",
+    "btn0": "T10",
+    "btn1": "T3",
+    "btn2": "T2",
+    "btn3": "D7",
+    "btn4": "C7",
+    "uart_rx": "T13",
+    "uart_tx": "M11",
+    "clk27": "H11"
+  },
+  "forbiddenPins": [
+    "H11", "CLK27",
+    "F7", "A4", "D6", "F8", "C4", "E6", "B1", "D8", "A5", "F9", "K3", "B7", "A3", "C8",
+    "H4", "D3", "H5", "R4", "R6", "L2", "P5", "G1", "K5",
+    "G5", "F5", "F4", "F3", "E2", "C1", "E1", "B3", "M3", "K4", "N2", "L1", "P4", "H3", "R1", "M2",
+    "G2", "G3", "J5", "K6", "J1", "J3", "J2", "R3", "B9"
+  ],
+  "forbiddenNets": [
+    "VCC_3V3",
+    "VCC_1V5",
+    "VCC_1V0",
+    "GND",
+    "CLK_27M"
+  ]
+}

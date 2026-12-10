@@ -185,6 +185,7 @@ public sealed record class CameoTestAssertion(
 /// <param name="HardwareBatchCount">Total number of transport batches submitted during execution.</param>
 /// <param name="Waveform">Optional exported FST waveform summary.</param>
 /// <param name="IsSimulated">True when executed against a simulated transport or virtual PCB.</param>
+/// <param name="TotalSleepMs">Total sleep time requested via <c>jtag.sleep</c> in milliseconds.</param>
 public sealed record class CameoExecutionReport(
     IReadOnlyList<string> Values,
     IReadOnlyList<string> Warnings,
@@ -193,7 +194,8 @@ public sealed record class CameoExecutionReport(
     bool AllAssertionsPassed,
     int HardwareBatchCount,
     FstExportSummary? Waveform,
-    bool IsSimulated);
+    bool IsSimulated,
+    double TotalSleepMs = 0.0);
 
 /// <summary>Execution parameters for running a Cameo-JTAG script.</summary>
 /// <param name="SafetyPolicy">Base pin safety policy enforced before any pin drive.</param>
@@ -208,6 +210,7 @@ public sealed record class CameoExecutionReport(
 /// <param name="MaxSteps">Deterministic Cameo VM step budget.</param>
 /// <param name="CancellationToken">Cancellation token forwarded to transport operations.</param>
 /// <param name="ModulePaths">Optional hermetic Cameo module search directories (for pluggable <c>chips/*.cameo</c> libraries).</param>
+/// <param name="PinAliases">Optional board pin aliases resolved by <c>jtag.pin_alias</c> (e.g. <c>led0 -> L16</c>).</param>
 public sealed record class CameoExecutionContext(
     PinSafetyPolicy SafetyPolicy,
     JtagCapabilities GrantedCapabilities,
@@ -220,4 +223,5 @@ public sealed record class CameoExecutionContext(
     string FstScope = "cameo_jtag",
     long MaxSteps = 2_000_000,
     CancellationToken CancellationToken = default,
-    IReadOnlyList<string>? ModulePaths = null);
+    IReadOnlyList<string>? ModulePaths = null,
+    IReadOnlyDictionary<string, string>? PinAliases = null);

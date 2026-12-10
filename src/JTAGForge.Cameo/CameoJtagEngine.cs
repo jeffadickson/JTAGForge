@@ -116,6 +116,8 @@ public static class CameoJtagEngine
                 context.Catalog,
                 recorder,
                 context.BoardName,
+                context.IsSimulated,
+                context.PinAliases,
                 context.CancellationToken);
 
             engine.Expose("jtag", hostModule);
@@ -157,7 +159,8 @@ public static class CameoJtagEngine
                         assertions.All(a => a.Passed),
                         trace?.BatchCount ?? 0,
                         waveform,
-                        context.IsSimulated);
+                        context.IsSimulated,
+                        hostModule.TotalSleepMs);
                 }
 
                 case CompileFailed f:

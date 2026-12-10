@@ -1,0 +1,79 @@
+-- JTAGForge simulated Tang Primer 20K Dock bench model (NOT a vendor BSDL).
+-- Clean-room, hand-written boundary-scan model mapping the exact Tang Primer 20K Dock physical
+-- package pins for the 6 user LEDs (L16, L14, N14, N16, A13, C13), 5 buttons (T10, T3, T2, D7, C7),
+-- UART (T13, M11), and forbidden 27 MHz clock (H11).
+-- For physical hardware execution, load the official vendor Gowin GW2A-LV18PG256 .bsd file via --bsdl.
+
+entity TANG_PRIMER_20K_DOCK_BENCH is
+  generic (PHYSICAL_PIN_MAP : string := "PG256");
+  port (
+    TCK     : in    bit;
+    TDI     : in    bit;
+    TDO     : out   bit;
+    TMS     : in    bit;
+    LED0    : inout bit;
+    LED1    : inout bit;
+    LED2    : inout bit;
+    LED3    : inout bit;
+    LED4    : inout bit;
+    LED5    : inout bit;
+    BTN0    : in    bit;
+    BTN1    : in    bit;
+    BTN2    : in    bit;
+    BTN3    : in    bit;
+    BTN4    : in    bit;
+    UART_RX : inout bit;
+    UART_TX : inout bit;
+    CLK27   : inout bit
+  );
+  use STD_1149_1_2001.all;
+  constant PG256 : PIN_MAP_STRING :=
+    "TCK : F5, TDI : F6, TDO : F7, TMS : F8, " &
+    "LED0 : L16, LED1 : L14, LED2 : N14, LED3 : N16, LED4 : A13, LED5 : C13, " &
+    "BTN0 : T10, BTN1 : T3, BTN2 : T2, BTN3 : D7, BTN4 : C7, " &
+    "UART_RX : T13, UART_TX : M11, CLK27 : H11";
+  attribute TAP_SCAN_IN    of TDI : signal is true;
+  attribute TAP_SCAN_OUT   of TDO : signal is true;
+  attribute TAP_SCAN_MODE  of TMS : signal is true;
+  attribute TAP_SCAN_CLOCK of TCK : signal is (20.0e6, BOTH);
+  attribute INSTRUCTION_LENGTH of TANG_PRIMER_20K_DOCK_BENCH : entity is 8;
+  attribute INSTRUCTION_OPCODE of TANG_PRIMER_20K_DOCK_BENCH : entity is
+    "BYPASS (11111111), EXTEST (00000000), SAMPLE (00000001), PRELOAD (00000010), IDCODE (00000011)";
+  attribute INSTRUCTION_CAPTURE of TANG_PRIMER_20K_DOCK_BENCH : entity is "XXXXXX01";
+  attribute IDCODE_REGISTER of TANG_PRIMER_20K_DOCK_BENCH : entity is
+    "0000" & "0000000000000000" & "10000001101" & "1";
+  attribute BOUNDARY_LENGTH of TANG_PRIMER_20K_DOCK_BENCH : entity is 32;
+  attribute BOUNDARY_REGISTER of TANG_PRIMER_20K_DOCK_BENCH : entity is
+    "0  (BC_1, *,       controlr, 1), " &
+    "1  (BC_1, LED0,    output3,  X, 0,  1, Z), " &
+    "2  (BC_1, LED0,    input,    X), " &
+    "3  (BC_1, *,       controlr, 1), " &
+    "4  (BC_1, LED1,    output3,  X, 3,  1, Z), " &
+    "5  (BC_1, LED1,    input,    X), " &
+    "6  (BC_1, *,       controlr, 1), " &
+    "7  (BC_1, LED2,    output3,  X, 6,  1, Z), " &
+    "8  (BC_1, LED2,    input,    X), " &
+    "9  (BC_1, *,       controlr, 1), " &
+    "10 (BC_1, LED3,    output3,  X, 9,  1, Z), " &
+    "11 (BC_1, LED3,    input,    X), " &
+    "12 (BC_1, *,       controlr, 1), " &
+    "13 (BC_1, LED4,    output3,  X, 12, 1, Z), " &
+    "14 (BC_1, LED4,    input,    X), " &
+    "15 (BC_1, *,       controlr, 1), " &
+    "16 (BC_1, LED5,    output3,  X, 15, 1, Z), " &
+    "17 (BC_1, LED5,    input,    X), " &
+    "18 (BC_1, BTN0,    input,    X), " &
+    "19 (BC_1, BTN1,    input,    X), " &
+    "20 (BC_1, BTN2,    input,    X), " &
+    "21 (BC_1, BTN3,    input,    X), " &
+    "22 (BC_1, BTN4,    input,    X), " &
+    "23 (BC_1, *,       controlr, 1), " &
+    "24 (BC_1, UART_RX, output3,  X, 23, 1, Z), " &
+    "25 (BC_1, UART_RX, input,    X), " &
+    "26 (BC_1, *,       controlr, 1), " &
+    "27 (BC_1, UART_TX, output3,  X, 26, 1, Z), " &
+    "28 (BC_1, UART_TX, input,    X), " &
+    "29 (BC_1, *,       controlr, 1), " &
+    "30 (BC_1, CLK27,   output3,  X, 29, 1, Z), " &
+    "31 (BC_1, CLK27,   input,    X)";
+end TANG_PRIMER_20K_DOCK_BENCH;

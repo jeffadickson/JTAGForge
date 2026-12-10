@@ -34,6 +34,7 @@ internal static class McpServer
         "svf.parse",
         "flash.program_nor",
         "flash.program_nand",
+        "probe.scan",
     ];
 
     public static async Task<int> RunAsync(JtagCommandRegistry registry, TextReader input, TextWriter output, TextWriter error)

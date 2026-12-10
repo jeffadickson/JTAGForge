@@ -16,8 +16,12 @@
     <RailwayForgeAnalyzersProject>$(JtagForgeRoot)external\FPGALoader\external\RailwayForge\src\RailwayForge.Analyzers\RailwayForge.Analyzers.csproj</RailwayForgeAnalyzersProject>
     <LogForgeStaticLoggerProject>$(JtagForgeRoot)external\FPGALoader\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj</LogForgeStaticLoggerProject>
     <FpgaLoaderAbstractionsProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj</FpgaLoaderAbstractionsProject>
+    <FpgaLoaderCatalogProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj</FpgaLoaderCatalogProject>
     <FpgaLoaderJtagProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Jtag\FpgaLoader.Jtag.csproj</FpgaLoaderJtagProject>
     <FpgaLoaderTransportsSimulatedProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Transports.Simulated\FpgaLoader.Transports.Simulated.csproj</FpgaLoaderTransportsSimulatedProject>
+    <FpgaLoaderTransportsUsbProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Transports.Usb\FpgaLoader.Transports.Usb.csproj</FpgaLoaderTransportsUsbProject>
+    <FpgaLoaderTransportsFtdiLegacyProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Transports.FtdiLegacy\FpgaLoader.Transports.FtdiLegacy.csproj</FpgaLoaderTransportsFtdiLegacyProject>
+    <FpgaLoaderTransportsNetworkProject>$(JtagForgeRoot)external\FPGALoader\src\FpgaLoader.Transports.Network\FpgaLoader.Transports.Network.csproj</FpgaLoaderTransportsNetworkProject>
     <CameoProject>$(JtagForgeRoot)external\Cameo-script\src\Cameo\Cameo.csproj</CameoProject>
     <CameoFstProject>$(JtagForgeRoot)external\Cameo-script\src\Cameo.Fst\Cameo.Fst.csproj</CameoFstProject>
     <SharpUnitsProject>$(JtagForgeRoot)external\Cameo-script\external\SharpUnits\src\SharpUnits\SharpUnits.csproj</SharpUnitsProject>

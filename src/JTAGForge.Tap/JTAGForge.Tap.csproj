@@ -6,12 +6,17 @@
     <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
     <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
     <ProjectReference Include="$(FpgaLoaderAbstractionsProject)" />
+    <ProjectReference Include="$(FpgaLoaderCatalogProject)" />
     <ProjectReference Include="$(FpgaLoaderJtagProject)" />
+    <ProjectReference Include="$(FpgaLoaderTransportsUsbProject)" />
+    <ProjectReference Include="$(FpgaLoaderTransportsFtdiLegacyProject)" />
+    <ProjectReference Include="$(FpgaLoaderTransportsNetworkProject)" />
     <ProjectReference Include="$(LogForgeStaticLoggerProject)" />
     <ProjectReference Include="$(RailwayForgeProject)" />
     <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Bench\gw2a_18_pg256_bench.bsd" LogicalName="gw2a_18_pg256_bench.bsd" />
+    <EmbeddedResource Include="Bench\tang_primer_20k_dock_bench.bsd" LogicalName="tang_primer_20k_dock_bench.bsd" />
   </ItemGroup>
 </Project>
