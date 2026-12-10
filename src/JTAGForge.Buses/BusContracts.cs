@@ -2,19 +2,34 @@ using RailwayForge;
 
 namespace JTAGForge.Buses;
 
-/// <summary>SPI clock polarity and phase. Only mode 0 (CPOL 0, CPHA 0) is implemented.</summary>
+/// <summary>SPI clock polarity (CPOL) and phase (CPHA) mode.</summary>
 public enum SpiMode
 {
-    /// <summary>Clock idles low; data sampled on the rising edge and changed on the falling edge.</summary>
-    Mode0,
+    /// <summary>CPOL=0, CPHA=0: clock idles low, sampled on rising edge, shifted on falling edge.</summary>
+    Mode0 = 0,
+
+    /// <summary>CPOL=0, CPHA=1: clock idles low, shifted on rising edge, sampled on falling edge.</summary>
+    Mode1 = 1,
+
+    /// <summary>CPOL=1, CPHA=0: clock idles high, sampled on falling edge, shifted on rising edge.</summary>
+    Mode2 = 2,
+
+    /// <summary>CPOL=1, CPHA=1: clock idles high, shifted on falling edge, sampled on rising edge (e.g. TI ADC12S101).</summary>
+    Mode3 = 3,
 }
 
 /// <summary>Pins (BSDL port names or package pins) that form an SPI bus on the scanned device.</summary>
 /// <param name="ChipSelectN">Active-low chip select (driven).</param>
 /// <param name="Clock">Clock (driven).</param>
-/// <param name="Mosi">Master-out data (driven).</param>
+/// <param name="Mosi">Master-out data (driven), or null/empty for 3-wire receive-only SPI chips such as ADC12S101.</param>
 /// <param name="Miso">Master-in data (observed).</param>
-public sealed record class SpiPinMap(string ChipSelectN, string Clock, string Mosi, string Miso);
+/// <param name="Mode">SPI clock polarity and phase (defaults to <see cref="SpiMode.Mode0"/>).</param>
+public sealed record class SpiPinMap(
+    string ChipSelectN,
+    string Clock,
+    string? Mosi,
+    string Miso,
+    SpiMode Mode = SpiMode.Mode0);
 
 /// <summary>Pins that form an 8-bit asynchronous ONFI NAND bus.</summary>
 /// <param name="CeN">Chip enable, active low.</param>
@@ -94,6 +109,26 @@ public interface II2cBus
 
     /// <summary>Writes <paramref name="tx"/>, then (if <paramref name="rxLength"/> is above zero) repeated-starts and reads.</summary>
     ValueTask<Result<byte[], JtagError>> WriteReadAsync(byte address7, ReadOnlyMemory<byte> tx, int rxLength, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Generic fence-checked boundary-scan GPIO bus for arbitrary straps, resets, muxes, and custom chip protocols.
+/// <satisfies id="JF-BUS-001"/>
+/// <satisfies id="JF-SAFE-002"/>
+/// </summary>
+public interface IGpioBus
+{
+    /// <summary>Drives a single pin high or low in one EXTEST batch.</summary>
+    ValueTask<Result<Unit, JtagError>> WritePinAsync(string pinOrPort, bool high, CancellationToken cancellationToken);
+
+    /// <summary>Releases (tri-states) a single pin to Hi-Z in one EXTEST batch.</summary>
+    ValueTask<Result<Unit, JtagError>> ReleasePinAsync(string pinOrPort, CancellationToken cancellationToken);
+
+    /// <summary>Samples the current logic level of a pin without driving it.</summary>
+    ValueTask<Result<bool, JtagError>> ReadPinAsync(string pinOrPort, CancellationToken cancellationToken);
+
+    /// <summary>Pulses a pin active/inactive for <paramref name="cycles"/> cycles in one EXTEST batch.</summary>
+    ValueTask<Result<IReadOnlyList<bool>, JtagError>> PulsePinAsync(string pinOrPort, bool activeHigh, int cycles, CancellationToken cancellationToken);
 }
 
 /// <summary>

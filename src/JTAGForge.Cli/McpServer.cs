@@ -32,6 +32,8 @@ internal static class McpServer
         "atpg.golden_capture",
         "atpg.golden_diff",
         "svf.parse",
+        "flash.program_nor",
+        "flash.program_nand",
     ];
 
     public static async Task<int> RunAsync(JtagCommandRegistry registry, TextReader input, TextWriter output, TextWriter error)

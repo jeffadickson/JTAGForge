@@ -64,11 +64,31 @@ global record BoardProfile
     timeoutMs: number
 end
 
+global record SpiNorProgramSummary
+    address: integer
+    bytesProgrammed: integer
+    sectorsErased: integer
+    pagesProgrammed: integer
+    verified: boolean
+end
+
+global record SpiNandProgramSummary
+    pageAddress: integer
+    columnAddress: integer
+    bytesProgrammed: integer
+    blockErased: boolean
+    verified: boolean
+end
+
 global record CameoSpiBus
     transfer: function(txBytes: List<integer> | {integer}, rxLength?: integer): Result<List<integer>, JtagErrorInfo>
     sample_idle_miso: function(): Result<boolean, JtagErrorInfo>
     verify_nor: function(expectedMfg?: integer, expectedType?: integer, expectedCap?: integer, requireSfdp?: boolean, expectIdleMisoHigh?: boolean): Result<SpiNorReport, JtagErrorInfo>
     verify_nand: function(expectedMfg?: integer, expectedDev?: integer): Result<SpiNandReport, JtagErrorInfo>
+    read_nor: function(address: integer, length: integer): Result<List<integer>, JtagErrorInfo>
+    program_nor: function(address: integer, dataBytes: List<integer> | {integer}, eraseSectors?: boolean): Result<SpiNorProgramSummary, JtagErrorInfo>
+    read_nand_page: function(pageAddress: integer, columnAddress: integer, length: integer): Result<List<integer>, JtagErrorInfo>
+    program_nand_page: function(pageAddress: integer, columnAddress: integer, dataBytes: List<integer> | {integer}, eraseBlock?: boolean): Result<SpiNandProgramSummary, JtagErrorInfo>
 end
 
 global record CameoNand8Bus
@@ -86,6 +106,13 @@ global record CameoI2cBus
     scan: function(expectedAddresses?: List<integer> | {integer}): Result<I2cScanResult, JtagErrorInfo>
 end
 
+global record CameoGpioBus
+    write_pin: function(pin: string, high: boolean): Result<boolean, JtagErrorInfo>
+    release_pin: function(pin: string): Result<boolean, JtagErrorInfo>
+    read_pin: function(pin: string): Result<boolean, JtagErrorInfo>
+    pulse_pin: function(pin: string, activeHigh: boolean, cycles?: integer): Result<List<boolean>, JtagErrorInfo>
+end
+
 global record JtagHost
     version: function(): string
     is_pin_allowed: function(pin: string): boolean
@@ -94,9 +121,10 @@ global record JtagHost
     check_netlist_safety: function(format: string, source: string, refDes: string): Result<NetlistSafetySummary, JtagErrorInfo>
     scan_chain: function(): Result<List<DiscoveredTap>, JtagErrorInfo>
     sample_pins: function(tapIndex?: integer): Result<Dict<string, boolean>, JtagErrorInfo>
-    spi: function(csN: string, sck: string, mosi: string, miso: string, tapIndex?: integer): Result<CameoSpiBus, JtagErrorInfo>
+    spi: function(csN: string, sck: string, mosi: string, miso: string, tapIndex?: integer, mode?: integer): Result<CameoSpiBus, JtagErrorInfo>
     nand8: function(ceN: string, cle: string, ale: string, weN: string, reN: string, rbN: string, ioPins: List<string> | {string}, tapIndex?: integer): Result<CameoNand8Bus, JtagErrorInfo>
     i2c: function(scl: string, sda: string, tapIndex?: integer): Result<CameoI2cBus, JtagErrorInfo>
+    gpio: function(tapIndex?: integer): Result<CameoGpioBus, JtagErrorInfo>
     assert_true: function(name: string, condition: boolean, detail?: string): boolean
     assert_eq: function(name: string, expected: integer, actual: integer, detail?: string): boolean
     assert_bytes_eq: function(name: string, expected: List<integer> | {integer}, actual: List<integer> | {integer}, detail?: string): boolean

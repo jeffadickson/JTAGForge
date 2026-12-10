@@ -50,7 +50,9 @@ public static class CameoJtagEngine
         IEnumerable<BoardFault>? faults = null,
         string? fstOutputPath = null,
         long maxSteps = 2_000_000,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowFlashWrite = false,
+        IReadOnlyList<string>? modulePaths = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -61,9 +63,13 @@ public static class CameoJtagEngine
             ? board.SafetyPolicy
             : CameoAnnotationExtractor.MergeSafetyPolicy(board.SafetyPolicy, extraPolicy.Forbidden);
 
+        JtagCapabilities caps = JtagCapabilities.ReadOnly | JtagCapabilities.ExtestDrive;
+        if (allowFlashWrite)
+            caps |= JtagCapabilities.FlashWrite;
+
         var ctx = new CameoExecutionContext(
             SafetyPolicy: merged,
-            GrantedCapabilities: JtagCapabilities.ReadOnly | JtagCapabilities.ExtestDrive,
+            GrantedCapabilities: caps,
             Transport: board.Transport,
             Chain: board.Chain,
             Catalog: [board.Model],
@@ -72,7 +78,8 @@ public static class CameoJtagEngine
             FstOutputPath: fstOutputPath,
             FstScope: "cameo_jtag",
             MaxSteps: maxSteps,
-            CancellationToken: cancellationToken);
+            CancellationToken: cancellationToken,
+            ModulePaths: modulePaths);
 
         return Execute(source, fileName, ctx);
     }
@@ -92,7 +99,8 @@ public static class CameoJtagEngine
         using var stage = Log.Stage("cameo.execute");
         try
         {
-            using CameoEngine engine = CameoEngine.CreateHermetic(context.MaxSteps);
+            IReadOnlyList<string> resolvedModulePaths = ResolveModulePaths(context.ModulePaths);
+            using CameoEngine engine = CameoEngine.CreateHermetic(context.MaxSteps, resolvedModulePaths);
 
             WireTraceRecorder? trace = context.Transport is not null ? new WireTraceRecorder(context.Transport) : null;
             JtagChainSession? session = trace is not null ? new JtagChainSession(trace) : null;
@@ -185,4 +193,30 @@ public static class CameoJtagEngine
     }
 
     private static string Format(Diagnostic d) => $"{d.File}({d.Line},{d.Col}): {d.Message}";
+
+    private static IReadOnlyList<string> ResolveModulePaths(IReadOnlyList<string>? extraPaths)
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddIfExists(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir))
+                return;
+            string full = Path.GetFullPath(dir);
+            if (Directory.Exists(full) && seen.Add(full))
+                paths.Add(full);
+        }
+
+        // User/workspace module paths take precedence so custom chips/*.cameo override or extend built-ins.
+        if (extraPaths is not null)
+        {
+            foreach (string p in extraPaths)
+                AddIfExists(p);
+        }
+
+        // Built-in chips/ library copied alongside the assembly.
+        AddIfExists(AppContext.BaseDirectory);
+        return paths;
+    }
 }

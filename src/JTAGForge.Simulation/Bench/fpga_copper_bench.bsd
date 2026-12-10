@@ -13,6 +13,8 @@ entity FPGA_COPPER_BENCH is
     NAND_RB_N : in bit;
     NAND_IO : inout bit_vector(7 downto 0);
     I2C_SCL, I2C_SDA, LOOP_A, LOOP_B : inout bit;
+    ADC_CS_N, ADC_SCLK : inout bit;
+    ADC_SDATA : in bit;
     PWR_EN : out bit
   );
   use STD_1149_1_2001.all;
@@ -21,13 +23,14 @@ entity FPGA_COPPER_BENCH is
     "CS_N : L14, NAND_CS_N : L15, SCK : L16, MOSI : K14, MISO : K15, " &
     "NAND_CE_N : A12, NAND_CLE : B12, NAND_ALE : C12, NAND_WE_N : D12, NAND_RE_N : E12, NAND_RB_N : F12, " &
     "NAND_IO : (G1, G2, G3, G4, H1, H2, H3, H4), " &
-    "I2C_SCL : J1, I2C_SDA : J2, LOOP_A : P1, LOOP_B : P2, PWR_EN : M1";
+    "I2C_SCL : J1, I2C_SDA : J2, LOOP_A : P1, LOOP_B : P2, PWR_EN : M1, " &
+    "ADC_CS_N : R1, ADC_SCLK : R2, ADC_SDATA : R3";
   attribute INSTRUCTION_LENGTH of FPGA_COPPER_BENCH : entity is 8;
   attribute INSTRUCTION_OPCODE of FPGA_COPPER_BENCH : entity is
     "BYPASS (11111111), EXTEST (00000000), SAMPLE (00000001), PRELOAD (00000010), IDCODE (00000011)";
   attribute INSTRUCTION_CAPTURE of FPGA_COPPER_BENCH : entity is "XXXXXX01";
   attribute IDCODE_REGISTER of FPGA_COPPER_BENCH : entity is "0000" & "0000000000000000" & "10000001101" & "1";
-  attribute BOUNDARY_LENGTH of FPGA_COPPER_BENCH : entity is 67;
+  attribute BOUNDARY_LENGTH of FPGA_COPPER_BENCH : entity is 74;
   attribute BOUNDARY_REGISTER of FPGA_COPPER_BENCH : entity is
     "0 (BC_1, *, controlr, 1), " &
     "1 (BC_1, CS_N, output3, X, 0, 1, Z), " &
@@ -95,5 +98,12 @@ entity FPGA_COPPER_BENCH is
     "63 (BC_1, LOOP_B, output3, X, 62, 1, Z), " &
     "64 (BC_1, LOOP_B, input, X), " &
     "65 (BC_1, *, controlr, 1), " &
-    "66 (BC_1, PWR_EN, output3, X, 65, 1, Z)";
+    "66 (BC_1, PWR_EN, output3, X, 65, 1, Z), " &
+    "67 (BC_1, *, controlr, 1), " &
+    "68 (BC_1, ADC_CS_N, output3, X, 67, 1, Z), " &
+    "69 (BC_1, ADC_CS_N, input, X), " &
+    "70 (BC_1, *, controlr, 1), " &
+    "71 (BC_1, ADC_SCLK, output3, X, 70, 1, Z), " &
+    "72 (BC_1, ADC_SCLK, input, X), " &
+    "73 (BC_1, ADC_SDATA, input, X)";
 end FPGA_COPPER_BENCH;

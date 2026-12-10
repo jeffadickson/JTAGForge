@@ -1,0 +1,21 @@
+// Pure Cameo-JTAG wrapper for JEDEC SPI NOR flash (copper check, read, and FlashWrite-gated programming).
+
+export record SpiNorFlash {
+    bus: CameoSpiBus
+
+    fn verify_copper(mfg: integer, memType: integer, cap: integer) -> Result<SpiNorReport, JtagErrorInfo> {
+        return self.bus.verify_nor(mfg, memType, cap, true, true)
+    }
+
+    fn read_bytes(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.read_nor(address, length)
+    }
+
+    fn program_and_verify(address: integer, data: {integer}, eraseSectors: boolean) -> Result<SpiNorProgramSummary, JtagErrorInfo> {
+        return self.bus.program_nor(address, data, eraseSectors)
+    }
+}
+
+export fn create_spi_nor(bus: CameoSpiBus) -> SpiNorFlash {
+    return SpiNorFlash { bus = bus }
+}

@@ -40,6 +40,11 @@ Phase 5: multi-TAP simultaneous `EXTEST` / `SAMPLE` in `JtagChainSession`; inter
 `buzz`, and `golden-capture` / `golden-diff`; clean-room SVF parser and interconnect-plan SVF
 exporter; 2-TAP `VirtualInterconnectBoard`; and shared CLI/SDK/MCP wiring.
 
-All Phase 1–5 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
+Phase 5.5: SPI Modes 0–3 & 3-wire receive-only SPI, generic fence-checked `BsdlGpioBus`,
+`FlashWrite`-gated `SpiNorProgrammer` & `SpiNandProgrammer` with writable virtual flash models,
+virtual TI `ADC12S101`, and pluggable Cameo-JTAG `chips/` modules (`adc12s101.cameo`,
+`at24_eeprom.cameo`, `spi_nor_flash.cameo`, plus workspace-local custom chips).
+
+All Phase 1–5.5 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
 bench hardware has been exercised yet.
 See [Architecture](architecture.md), [Cameo-JTAG Guide](cameo-jtag-guide.md), [Device Library](device-library.md), [CLI & MCP](cli-and-mcp.md), and [Requirements](requirements.md).

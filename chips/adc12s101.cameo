@@ -1,0 +1,55 @@
+// Pure Cameo-JTAG chip driver for the Texas Instruments ADC12S101
+// 12-bit, 3-wire SPI Mode 3 (CPOL=1, CPHA=1) SAR ADC:
+// Each 16-clock frame returns 4 leading zeros followed by 12 data bits (DB11..DB0).
+
+export record Adc12S101 {
+    bus: CameoSpiBus
+    vrefVolts: number
+
+    fn read_raw() -> Result<integer, JtagErrorInfo> {
+        let tx: {integer} = {}
+        return match self.bus.transfer(tx, 2) {
+            Ok(rx) => {
+                let hi = rx[0]
+                let lo = rx[1]
+                // TI ADC12S101 always shifts 4 leading zeros before DB11..DB0.
+                // Non-zero upper nibble catches stuck-high SDATA or broken SCLK framing.
+                if (hi & 0xF0) != 0 {
+                    return Result.err({
+                        code = "DEVICE_MISMATCH",
+                        message = "ADC12S101 leading 4 bits were non-zero (check SDATA stuck high or SCLK framing)."
+                    })
+                }
+                let code = ((hi & 0x0F) << 8) | lo
+                return Result.ok(code)
+            },
+            Err(e) => Result.err(e)
+        }
+    }
+
+    fn read_volts() -> Result<number, JtagErrorInfo> {
+        return match self.read_raw() {
+            Ok(code) => Result.ok((code / 4095.0) * self.vrefVolts),
+            Err(e) => Result.err(e)
+        }
+    }
+
+    fn read_averaged_raw(samples: integer) -> Result<integer, JtagErrorInfo> {
+        if samples < 1 {
+            return Result.err({ code = "VALIDATION", message = "samples must be >= 1" })
+        }
+        var total = 0
+        for i = 1, samples {
+            let r = self.read_raw()
+            if !r.isOk() {
+                return r
+            }
+            total = total + r.value()
+        }
+        return Result.ok(total ~/ samples)
+    }
+}
+
+export fn create_adc12s101(bus: CameoSpiBus, vrefVolts: number) -> Adc12S101 {
+    return Adc12S101 { bus = bus, vrefVolts = vrefVolts }
+}

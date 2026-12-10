@@ -128,4 +128,14 @@ public sealed class JtagForgeClient
 
     /// <summary>Parses and validates a workspace-confined <c>.svf</c> file.</summary>
     public Result<SvfSummary, JtagError> ParseSvfFile(string path) => registry.ParseSvfFile(path);
+
+    /// <summary>Erases (optional), programs, and verifies JEDEC SPI NOR flash (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<SpiNorProgramReport, JtagError>> ProgramSpiNorAsync(
+        uint address, byte[] data, bool eraseSectors = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ProgramSpiNorAsync(address, data, eraseSectors, faultSpecs, cancellationToken);
+
+    /// <summary>Erases block (optional), programs a page, and verifies SPI NAND flash (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<SpiNandProgramReport, JtagError>> ProgramSpiNandPageAsync(
+        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ProgramSpiNandPageAsync(pageAddress, columnAddress, data, eraseBlock, faultSpecs, cancellationToken);
 }

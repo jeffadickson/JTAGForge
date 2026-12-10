@@ -21,6 +21,7 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
     Console.Error.WriteLine("       jtagforge cameo prelude");
     Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
     Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
+    Console.Error.WriteLine("       jtagforge flash program-nor|program-nand --address <addr>|--page <p> [--column <c>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge atpg run|discover-nets|buzz|golden-capture|golden-diff [--algorithm <alg>] [--tap N] [--cycles N] [--svf-out <file>] [--include-connectivity] [--enable-extest] [--inject-fault <spec>] [--json]");
     Console.Error.WriteLine("       jtagforge svf parse <file.svf> [--json]");
     Console.Error.WriteLine("       jtagforge mcp [--board copper-bench|interconnect-bench] [--simulate] [--enable-extest] [--enable-flash-write]");
@@ -30,6 +31,7 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
 bool json = false;
 bool simulate = false;
 bool includeConnectivity = false;
+bool noErase = false;
 JtagCapabilities granted = JtagCapabilities.ReadOnly;
 int tap = 0;
 int cycles = 4;
@@ -38,6 +40,10 @@ string? injectFault = null;
 string? fstFile = null;
 string? algorithm = null;
 string? svfOutFile = null;
+string? flashAddress = null;
+string? flashPage = null;
+string? flashColumn = null;
+string? flashHex = null;
 var positional = new List<string>();
 
 for (int i = 0; i < cliArgs.Length; i++)
@@ -121,6 +127,25 @@ for (int i = 0; i < cliArgs.Length; i++)
         case "--include-connectivity":
             includeConnectivity = true;
             break;
+        case "--no-erase":
+            noErase = true;
+            break;
+        case "--address":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--address requires a value."); return 2; }
+            flashAddress = cliArgs[++i];
+            break;
+        case "--page":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--page requires a value."); return 2; }
+            flashPage = cliArgs[++i];
+            break;
+        case "--column":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--column requires a value."); return 2; }
+            flashColumn = cliArgs[++i];
+            break;
+        case "--hex":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--hex requires a hex byte string."); return 2; }
+            flashHex = cliArgs[++i];
+            break;
         default:
             positional.Add(arg);
             break;
@@ -154,7 +179,7 @@ if (board is not null)
         return 2;
     }
 }
-else if (positional[0] is "copper" or "run")
+else if (positional[0] is "copper" or "run" or "flash")
 {
     host = JtagHostContext.CopperBenchSimulated(granted);
 }
@@ -357,6 +382,30 @@ switch (positional[0])
         string full = Path.GetFullPath(positional[2]);
         var cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(full) ?? Directory.GetCurrentDirectory() };
         return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("svf.parse", new Dictionary<string, string> { ["path"] = full }), json);
+    }
+
+    case "flash" when positional.Count >= 2:
+    {
+        var cmdArgs = new Dictionary<string, string>();
+        if (!string.IsNullOrWhiteSpace(flashHex)) cmdArgs["hexData"] = flashHex;
+        if (!string.IsNullOrWhiteSpace(injectFault)) cmdArgs["fault"] = injectFault;
+        if (noErase) cmdArgs["erase"] = "false";
+
+        if (positional[1] == "program-nor")
+        {
+            if (!string.IsNullOrWhiteSpace(flashAddress)) cmdArgs["address"] = flashAddress;
+            return Print(await new JtagCommandRegistry(host).InvokeAsync("flash.program_nor", cmdArgs), json);
+        }
+
+        if (positional[1] == "program-nand")
+        {
+            if (!string.IsNullOrWhiteSpace(flashPage)) cmdArgs["page"] = flashPage;
+            if (!string.IsNullOrWhiteSpace(flashColumn)) cmdArgs["column"] = flashColumn;
+            return Print(await new JtagCommandRegistry(host).InvokeAsync("flash.program_nand", cmdArgs), json);
+        }
+
+        Console.Error.WriteLine($"unknown flash subcommand '{positional[1]}'. Use program-nor or program-nand.");
+        return 2;
     }
 
     case "mcp":

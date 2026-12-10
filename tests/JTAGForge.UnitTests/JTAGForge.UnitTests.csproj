@@ -30,5 +30,6 @@
     <None Include="Fixtures\*.bsd" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\JTAGForge.Tap\Bench\gw2a_18_pg256_bench.bsd" Link="Fixtures\gw2a_18_pg256_bench.bsd" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\examples\copper_bringup.cameo" Link="Fixtures\copper_bringup.cameo" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\adc12s101_and_chips.cameo" Link="Fixtures\adc12s101_and_chips.cameo" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

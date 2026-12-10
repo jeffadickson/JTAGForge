@@ -10,6 +10,8 @@ jtagforge chain scan [--json]
 jtagforge pin sample [--tap N] [--json]
 jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]
 jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
+jtagforge flash program-nor --address <addr> --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
+jtagforge flash program-nand --page <page> [--column <col>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
 jtagforge atpg run [--algorithm modified_counting|true_complement|walking1|walking0] [--enable-extest] [--inject-fault <spec>] [--svf-out <file>] [--json]
 jtagforge atpg discover-nets [--enable-extest] [--inject-fault <spec>] [--json]
 jtagforge atpg buzz <pin> [--tap N] [--cycles N] [--enable-extest] [--inject-fault <spec>] [--json]
@@ -26,7 +28,7 @@ read-only unless `--enable-extest` or `--enable-flash-write` is passed.
 Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
 `pin.sample`, `netlist.safety_check`, `copper.verify_spi_nor`, `copper.verify_spi_nand`,
 `copper.verify_onfi_nand`, `copper.scan_i2c`, `atpg.run`, `atpg.discover_nets`, `atpg.buzz`,
-`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`.
+`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`, `flash.program_nor`, `flash.program_nand`.
 
 ## Phase 1 commands
 
@@ -53,6 +55,8 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 | `atpg.golden_capture` | ReadOnly / ExtestDrive | Capture a golden board signature (read-only `SAMPLE` baseline; active connectivity requires `ExtestDrive`). |
 | `atpg.golden_diff` | ReadOnly | Compare a candidate board signature against a golden board signature. |
 | `svf.parse` | ReadOnly | Parse and validate SVF text (`source`) or a workspace-confined `.svf` file (`path`). |
+| `flash.program_nor` | ExtestDrive + FlashWrite | Erase (optional), program, and byte-verify JEDEC SPI NOR flash. |
+| `flash.program_nand` | ExtestDrive + FlashWrite | Erase block (optional), program page, and byte-verify SPI NAND flash. |
 
 By default `jtagforge mcp` pins `simulated://tang-primer-20k`; pass `--board copper-bench`
 to pin `simulated://copper-bench` (and `--enable-extest` to allow `copper.*` tools). The

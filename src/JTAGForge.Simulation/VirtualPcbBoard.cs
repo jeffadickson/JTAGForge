@@ -19,7 +19,7 @@ public sealed class VirtualPcbBoard
 
     private static readonly string[] PullUpNets =
     [
-        "CS_N", "NAND_CS_N", "MISO", "NAND_CE_N", "NAND_WE_N", "NAND_RE_N", "NAND_RB_N", "I2C_SCL", "I2C_SDA",
+        "CS_N", "NAND_CS_N", "MISO", "NAND_CE_N", "NAND_WE_N", "NAND_RE_N", "NAND_RB_N", "I2C_SCL", "I2C_SDA", "ADC_CS_N", "ADC_SCLK",
     ];
 
     private readonly SimulatedBsdlTap fpga;
@@ -28,10 +28,17 @@ public sealed class VirtualPcbBoard
     private readonly Dictionary<string, bool> stuck = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string A, string B)> bridges = [];
 
-    private VirtualPcbBoard(BsdlModel model, IReadOnlyList<BoardFault> faults, HashSet<string> open, Dictionary<string, bool> stuck, List<(string, string)> bridges)
+    private VirtualPcbBoard(
+        BsdlModel model,
+        IReadOnlyList<BoardFault> faults,
+        HashSet<string> open,
+        Dictionary<string, bool> stuck,
+        List<(string, string)> bridges,
+        ushort adcSampleCode)
     {
         Model = model;
         Faults = faults;
+        AdcSampleCode = (ushort)(adcSampleCode & 0x0FFF);
         this.open = open;
         this.stuck = stuck;
         this.bridges = bridges;
@@ -45,15 +52,18 @@ public sealed class VirtualPcbBoard
         OnfiPins = new Nand8PinMap("NAND_CE_N", "NAND_CLE", "NAND_ALE", "NAND_WE_N", "NAND_RE_N", "NAND_RB_N",
             [.. Enumerable.Range(0, 8).Select(i => $"NAND_IO({i})")]);
         I2cPins = new I2cPinMap("I2C_SCL", "I2C_SDA");
+        AdcPins = new SpiPinMap("ADC_CS_N", "ADC_SCLK", null, "ADC_SDATA", SpiMode.Mode3);
 
         chips =
         [
-            new VirtualSpiNorChip(NorPins.ChipSelectN, NorPins.Clock, NorPins.Mosi, NorPins.Miso),
-            new VirtualSpiNandChip(NandPins.ChipSelectN, NandPins.Clock, NandPins.Mosi, NandPins.Miso),
+            new VirtualSpiNorChip(NorPins.ChipSelectN, NorPins.Clock, NorPins.Mosi!, NorPins.Miso),
+            new VirtualSpiNandChip(NandPins.ChipSelectN, NandPins.Clock, NandPins.Mosi!, NandPins.Miso),
             new VirtualOnfiNand8Chip(OnfiPins.CeN, OnfiPins.Cle, OnfiPins.Ale, OnfiPins.WeN, OnfiPins.ReN, OnfiPins.RbN, OnfiPins.Io),
             new VirtualI2cDevice(I2cPins.Scl, I2cPins.Sda, 0x50),
+            new VirtualAdc12S101Chip(AdcPins.ChipSelectN, AdcPins.Clock, AdcPins.Miso, AdcSampleCode),
         ];
 
+        Transport.ConnectLoopback(fpga, "LOOP_A", fpga, "LOOP_B");
         Transport.ExternalInputResolver = (_, port) => PadLevel(port);
         fpga.BsrUpdated += _ => Evaluate();
     }
@@ -85,6 +95,12 @@ public sealed class VirtualPcbBoard
     /// <summary>Pins of the I2C bus.</summary>
     public I2cPinMap I2cPins { get; }
 
+    /// <summary>3-wire SPI Mode 3 pins of the virtual TI ADC12S101.</summary>
+    public SpiPinMap AdcPins { get; }
+
+    /// <summary>12-bit sample code served by the virtual ADC12S101 (default <c>0x0A5C</c> = 2652).</summary>
+    public ushort AdcSampleCode { get; }
+
     /// <summary>Fence that forbids the power-enable pin.</summary>
     public PinSafetyPolicy SafetyPolicy { get; } = new(["PWR_EN", "M1"]);
 
@@ -113,8 +129,9 @@ public sealed class VirtualPcbBoard
             : throw new InvalidOperationException($"Embedded copper bench BSDL is invalid: {error.Message}");
     }
 
-    /// <summary>Creates a board, optionally with injected faults. Unknown fault pins are validation errors.</summary>
-    public static Result<VirtualPcbBoard, JtagError> CreateCopperBench(IEnumerable<BoardFault>? faults = null)
+    /// <summary>Creates a board, optionally with injected faults and a custom 12-bit ADC12S101 sample code.</summary>
+    public static Result<VirtualPcbBoard, JtagError> CreateCopperBench(
+        IEnumerable<BoardFault>? faults = null, ushort adcSampleCode = 0x0A5C)
     {
         BsdlModel model = LoadCopperBenchModel();
         var graph = new BsdlCellGraph(model);
@@ -148,7 +165,7 @@ public sealed class VirtualPcbBoard
             }
         }
 
-        return new VirtualPcbBoard(model, list, open, stuck, bridges);
+        return new VirtualPcbBoard(model, list, open, stuck, bridges, adcSampleCode);
     }
 
     private void Evaluate()

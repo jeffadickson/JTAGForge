@@ -149,25 +149,34 @@ public sealed class JtagHostModule
         return CameoResult<Dictionary<string, bool>, CameoJtagError>.Ok(new Dictionary<string, bool>(snap.ReadAllPins()));
     }
 
-    /// <summary>Opens a fence-checked boundary-scan SPI master on the specified pins (requires <see cref="JtagCapabilities.ExtestDrive"/>).</summary>
+    /// <summary>
+    /// Opens a fence-checked boundary-scan SPI master on the specified pins (requires <see cref="JtagCapabilities.ExtestDrive"/>).
+    /// Pass an empty string for <paramref name="mosi"/> for 3-wire receive-only SPI chips (e.g. ADC12S101).
+    /// <paramref name="mode"/> selects SPI Mode 0..3 (default 0).
+    /// </summary>
     [Expose("spi")]
-    public CameoResult<CameoSpiBus, CameoJtagError> Spi(string csN, string sck, string mosi, string miso, int tapIndex = 0)
+    public CameoResult<CameoSpiBus, CameoJtagError> Spi(string csN, string sck, string mosi, string miso, int tapIndex = 0, int mode = 0)
     {
         if (!HasExtest(out CameoJtagError? denied))
             return CameoResult<CameoSpiBus, CameoJtagError>.Err(denied!);
         if (session is null || chain.Count == 0)
             return CameoResult<CameoSpiBus, CameoJtagError>.Err(new CameoJtagError("VALIDATION", "No JTAG scan chain is attached."));
+        if (mode is < 0 or > 3)
+            return CameoResult<CameoSpiBus, CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"SPI mode must be 0..3, got {mode}."));
 
         PinSafetyPolicy policy = EffectivePolicy();
-        foreach (string drivePin in new[] { csN, sck, mosi })
+        string? normalizedMosi = string.IsNullOrWhiteSpace(mosi) ? null : mosi;
+        string[] drivePins = normalizedMosi is null ? [csN, sck] : [csN, sck, normalizedMosi];
+        foreach (string drivePin in drivePins)
         {
             if (policy.CheckCanDrive(drivePin).TryGetError(out JtagError? fenceErr))
                 return CameoResult<CameoSpiBus, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(fenceErr));
         }
 
-        Result<BsdlSpiBus, JtagError> created = BsdlSpiBus.Create(session, chain, tapIndex, new SpiPinMap(csN, sck, mosi, miso), policy, recorder);
+        var pinMap = new SpiPinMap(csN, sck, normalizedMosi, miso, (SpiMode)mode);
+        Result<BsdlSpiBus, JtagError> created = BsdlSpiBus.Create(session, chain, tapIndex, pinMap, policy, recorder);
         return created.TryGetValue(out BsdlSpiBus? bus, out JtagError? err)
-            ? CameoResult<CameoSpiBus, CameoJtagError>.Ok(new CameoSpiBus(bus, ct))
+            ? CameoResult<CameoSpiBus, CameoJtagError>.Ok(new CameoSpiBus(bus, granted, ct))
             : CameoResult<CameoSpiBus, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
 
@@ -215,6 +224,21 @@ public sealed class JtagHostModule
         return created.TryGetValue(out BsdlI2cBus? bus, out JtagError? err)
             ? CameoResult<CameoI2cBus, CameoJtagError>.Ok(new CameoI2cBus(bus, ct))
             : CameoResult<CameoI2cBus, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Opens a fence-checked boundary-scan GPIO bus on <paramref name="tapIndex"/> (requires <see cref="JtagCapabilities.ExtestDrive"/>).</summary>
+    [Expose("gpio")]
+    public CameoResult<CameoGpioBus, CameoJtagError> Gpio(int tapIndex = 0)
+    {
+        if (!HasExtest(out CameoJtagError? denied))
+            return CameoResult<CameoGpioBus, CameoJtagError>.Err(denied!);
+        if (session is null || chain.Count == 0)
+            return CameoResult<CameoGpioBus, CameoJtagError>.Err(new CameoJtagError("VALIDATION", "No JTAG scan chain is attached."));
+
+        Result<BsdlGpioBus, JtagError> created = BsdlGpioBus.Create(session, chain, tapIndex, EffectivePolicy());
+        return created.TryGetValue(out BsdlGpioBus? bus, out JtagError? err)
+            ? CameoResult<CameoGpioBus, CameoJtagError>.Ok(new CameoGpioBus(bus, ct))
+            : CameoResult<CameoGpioBus, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
 
     /// <summary>Records a boolean test assertion with caller file and line provenance.</summary>

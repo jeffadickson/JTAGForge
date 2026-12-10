@@ -58,6 +58,8 @@ public sealed class JtagCommandRegistry
             new("atpg.golden_capture", "Capture a golden board signature (read-only SAMPLE baseline, plus optional active connectivity discovery with ExtestDrive).", JtagCapabilities.ReadOnly),
             new("atpg.golden_diff", "Compare a candidate board signature against a golden board signature.", JtagCapabilities.ReadOnly),
             new("svf.parse", "Parse and validate SVF text (source) or a workspace-confined .svf file (path).", JtagCapabilities.ReadOnly),
+            new("flash.program_nor", "Erase (optional), program, and readback-verify bytes in JEDEC SPI NOR flash (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
+            new("flash.program_nand", "Erase block (optional), program page, and readback-verify bytes in SPI NAND flash (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
         ];
     }
 
@@ -145,7 +147,8 @@ public sealed class JtagCommandRegistry
                 return new Result<CameoExecutionReport, JtagError>(faultErr);
 
             return CameoJtagEngine.PreflightSimulated(
-                source, fileName, host.SafetyPolicy, faults, resolvedFst, cancellationToken: cancellationToken);
+                source, fileName, host.SafetyPolicy, faults, resolvedFst, cancellationToken: cancellationToken,
+                modulePaths: [host.WorkspaceRoot]);
         });
 
     /// <summary>
@@ -209,7 +212,8 @@ public sealed class JtagCommandRegistry
                     IsSimulated: host.IsSimulated,
                     FstOutputPath: resolvedFst,
                     FstScope: "cameo_jtag",
-                    CancellationToken: cancellationToken);
+                    CancellationToken: cancellationToken,
+                    ModulePaths: [host.WorkspaceRoot]);
                 return CameoJtagEngine.Execute(source, fileName, ctx);
             }
             finally
@@ -467,6 +471,50 @@ public sealed class JtagCommandRegistry
         Run("svf.parse", () => ResolveWorkspaceFile(path, "path", ".svf").Bind(SvfCodec.ParseFile).Map(SvfCodec.Summarize));
 
     /// <summary>
+    /// Erases (optional), programs, and readback-verifies bytes in JEDEC SPI NOR flash.
+    /// Requires both <see cref="JtagCapabilities.ExtestDrive"/> and <see cref="JtagCapabilities.FlashWrite"/>.
+    /// <satisfies id="JF-DEV-002"/>
+    /// <satisfies id="JF-MCP-001"/>
+    /// </summary>
+    public async ValueTask<Result<SpiNorProgramReport, JtagError>> ProgramSpiNorAsync(
+        uint address, byte[] data, bool eraseSectors = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("flash.program_nor", async () =>
+        {
+            if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                return new Result<SpiNorProgramReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!BsdlSpiBus.Create(session, board.Chain, board.TapIndex, board.NorPins, host.SafetyPolicy)
+                .TryGetValue(out BsdlSpiBus? bus, out JtagError? busErr))
+                return new Result<SpiNorProgramReport, JtagError>(busErr);
+
+            return await SpiNorProgrammer.ProgramAndVerifyAsync(bus, address, data, eraseSectors, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Erases block (optional), programs a page, and readback-verifies bytes in SPI NAND flash.
+    /// Requires both <see cref="JtagCapabilities.ExtestDrive"/> and <see cref="JtagCapabilities.FlashWrite"/>.
+    /// <satisfies id="JF-DEV-002"/>
+    /// <satisfies id="JF-MCP-001"/>
+    /// </summary>
+    public async ValueTask<Result<SpiNandProgramReport, JtagError>> ProgramSpiNandPageAsync(
+        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("flash.program_nand", async () =>
+        {
+            if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                return new Result<SpiNandProgramReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!BsdlSpiBus.Create(session, board.Chain, board.TapIndex, board.NandPins, host.SafetyPolicy)
+                .TryGetValue(out BsdlSpiBus? bus, out JtagError? busErr))
+                return new Result<SpiNandProgramReport, JtagError>(busErr);
+
+            return await SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, pageAddress, columnAddress, data, eraseBlock, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>
     /// Invokes a command by identifier with string arguments and returns its JSON payload.
     /// Synchronous convenience wrapper over <see cref="InvokeAsync"/>.
     /// </summary>
@@ -647,6 +695,38 @@ public sealed class JtagCommandRegistry
                 return TryArg(args, "path", out string svfPath, out JtagError? eSvf) ? ToJson(ParseSvfFile(svfPath)) : eSvf;
             }
 
+            case "flash.program_nor":
+            {
+                if (!TryArg(args, "address", out string addrStr, out JtagError? eAddr)) return eAddr;
+                if (!TryParseUInt(addrStr, out uint addr))
+                    return new JtagError.Validation("address", $"Invalid address '{addrStr}'. Use decimal or 0x hex.");
+                if (!TryArg(args, "hexData", out string hexStr, out JtagError? eHex)) return eHex;
+                if (!TryParseHexBytes(hexStr).TryGetValue(out byte[]? payload, out JtagError? hexErr)) return hexErr;
+                bool erase = !args.TryGetValue("erase", out string? eraseStr) || !eraseStr.Equals("false", StringComparison.OrdinalIgnoreCase);
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await ProgramSpiNorAsync(addr, payload, erase, fault, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "flash.program_nand":
+            {
+                if (!TryArg(args, "page", out string pageStr, out JtagError? ePage)) return ePage;
+                if (!TryParseUInt(pageStr, out uint page))
+                    return new JtagError.Validation("page", $"Invalid page address '{pageStr}'.");
+                ushort col = 0;
+                if (args.TryGetValue("column", out string? colStr) && !string.IsNullOrWhiteSpace(colStr))
+                {
+                    if (!TryParseUInt(colStr, out uint colVal) || colVal > ushort.MaxValue)
+                        return new JtagError.Validation("column", $"Invalid column offset '{colStr}'.");
+                    col = (ushort)colVal;
+                }
+
+                if (!TryArg(args, "hexData", out string hexStr, out JtagError? eHex)) return eHex;
+                if (!TryParseHexBytes(hexStr).TryGetValue(out byte[]? payload, out JtagError? hexErr)) return hexErr;
+                bool erase = !args.TryGetValue("erase", out string? eraseStr) || !eraseStr.Equals("false", StringComparison.OrdinalIgnoreCase);
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await ProgramSpiNandPageAsync(page, col, payload, erase, fault, cancellationToken).ConfigureAwait(false));
+            }
+
             default:
                 return new JtagError.Validation("command", $"Unknown command '{commandId}'.");
         }
@@ -726,6 +806,29 @@ public sealed class JtagCommandRegistry
             default:
                 algorithm = InterconnectAlgorithm.TrueComplement;
                 return false;
+        }
+    }
+
+    private static bool TryParseUInt(string text, out uint value)
+    {
+        string s = text.Trim();
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return uint.TryParse(s[2..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out value);
+        return uint.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
+    private static Result<byte[], JtagError> TryParseHexBytes(string hex)
+    {
+        string clean = new(hex.Where(c => !char.IsWhiteSpace(c) && c != '_' && c != '-').ToArray());
+        if (clean.Length == 0 || (clean.Length & 1) != 0)
+            return new JtagError.Validation("hexData", "Hex payload must be a non-empty even-length hexadecimal string.");
+        try
+        {
+            return Convert.FromHexString(clean);
+        }
+        catch (FormatException ex)
+        {
+            return new JtagError.Validation("hexData", $"Invalid hex payload: {ex.Message}");
         }
     }
 

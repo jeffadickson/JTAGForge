@@ -114,6 +114,34 @@ public sealed record CameoBoardConfig(
     double IoVoltageV,
     double TimeoutMs);
 
+/// <summary>SPI NOR programming summary exposed to Cameo-JTAG scripts.</summary>
+/// <param name="Address">Starting 24-bit byte address.</param>
+/// <param name="BytesProgrammed">Number of bytes written and verified.</param>
+/// <param name="SectorsErased">Number of 4 KiB sectors erased.</param>
+/// <param name="PagesProgrammed">Number of 256-byte page programs issued.</param>
+/// <param name="Verified">True when readback matched byte-for-byte.</param>
+[HostRecord(Name = "SpiNorProgramSummary")]
+public sealed record CameoSpiNorProgramSummary(
+    int Address,
+    int BytesProgrammed,
+    int SectorsErased,
+    int PagesProgrammed,
+    bool Verified);
+
+/// <summary>SPI NAND page programming summary exposed to Cameo-JTAG scripts.</summary>
+/// <param name="PageAddress">24-bit page address programmed.</param>
+/// <param name="ColumnAddress">16-bit column offset within the page.</param>
+/// <param name="BytesProgrammed">Number of bytes written and verified.</param>
+/// <param name="BlockErased">True when a block erase preceded programming.</param>
+/// <param name="Verified">True when readback matched byte-for-byte.</param>
+[HostRecord(Name = "SpiNandProgramSummary")]
+public sealed record CameoSpiNandProgramSummary(
+    int PageAddress,
+    int ColumnAddress,
+    int BytesProgrammed,
+    bool BlockErased,
+    bool Verified);
+
 /// <summary>A <c>@test</c> declaration extracted from a Cameo-JTAG script AST.</summary>
 /// <param name="Name">Declared test name.</param>
 /// <param name="RequirementId">Optional linked ReqForge requirement ID.</param>
@@ -179,6 +207,7 @@ public sealed record class CameoExecutionReport(
 /// <param name="FstScope">Scope name inside the exported <c>.fst</c> file.</param>
 /// <param name="MaxSteps">Deterministic Cameo VM step budget.</param>
 /// <param name="CancellationToken">Cancellation token forwarded to transport operations.</param>
+/// <param name="ModulePaths">Optional hermetic Cameo module search directories (for pluggable <c>chips/*.cameo</c> libraries).</param>
 public sealed record class CameoExecutionContext(
     PinSafetyPolicy SafetyPolicy,
     JtagCapabilities GrantedCapabilities,
@@ -190,4 +219,5 @@ public sealed record class CameoExecutionContext(
     string? FstOutputPath = null,
     string FstScope = "cameo_jtag",
     long MaxSteps = 2_000_000,
-    CancellationToken CancellationToken = default);
+    CancellationToken CancellationToken = default,
+    IReadOnlyList<string>? ModulePaths = null);

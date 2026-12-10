@@ -1,0 +1,43 @@
+// Pure Cameo-JTAG chip driver for I2C AT24Cxx EEPROMs (7-bit address, 1-byte word address).
+
+export record At24Eeprom {
+    bus: CameoI2cBus
+    address: integer
+
+    fn probe() -> Result<boolean, JtagErrorInfo> {
+        return self.bus.probe(self.address)
+    }
+
+    fn read_bytes(memAddr: integer, count: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.write_read(self.address, { memAddr }, count)
+    }
+
+    fn write_and_verify(memAddr: integer, data: {integer}) -> Result<boolean, JtagErrorInfo> {
+        var payload: {integer} = { memAddr }
+        for i = 1, #data {
+            payload[i + 1] = data[i]
+        }
+        let wr = self.bus.write_read(self.address, payload, 0)
+        return match wr {
+            Err(e) => Result.err(e),
+            Ok(_) => match self.read_bytes(memAddr, #data) {
+                Err(e2) => Result.err(e2),
+                Ok(got) => {
+                    for i = 1, #data {
+                        if got[i - 1] != data[i] {
+                            return Result.err({
+                                code = "DEVICE_MISMATCH",
+                                message = "AT24 EEPROM verify mismatch at byte " .. tostring(i)
+                            })
+                        }
+                    }
+                    return Result.ok(true)
+                }
+            }
+        }
+    }
+}
+
+export fn create_at24(bus: CameoI2cBus, address: integer) -> At24Eeprom {
+    return At24Eeprom { bus = bus, address = address }
+}

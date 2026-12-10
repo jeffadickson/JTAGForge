@@ -36,6 +36,9 @@ internal abstract class VirtualSpiSlave(string csNet, string sckNet, string mosi
 
     protected abstract (SpiAction Action, byte[] Response) OnByte(IReadOnlyList<byte> bytes);
 
+    /// <summary>Called when CS# rises at the end of a non-empty SPI transaction (for Page Program / Load commits).</summary>
+    protected virtual void OnTransactionComplete(IReadOnlyList<byte> bytes) { }
+
     public void Evaluate(Func<string, bool> input)
     {
         bool cs = input(csNet);
@@ -44,6 +47,8 @@ internal abstract class VirtualSpiSlave(string csNet, string sckNet, string mosi
 
         if (cs)
         {
+            if (!prevCs && received.Count > 0)
+                OnTransactionComplete(received);
             Reset();
             prevCs = true;
             prevSck = sck;
@@ -111,10 +116,19 @@ internal abstract class VirtualSpiSlave(string csNet, string sckNet, string mosi
     }
 }
 
-/// <summary>Winbond W25Q32-like JEDEC SPI NOR (EF 40 16) with a JESD216 SFDP header.</summary>
-internal sealed class VirtualSpiNorChip(string cs, string sck, string mosi, string miso) : VirtualSpiSlave(cs, sck, mosi, miso)
+/// <summary>Winbond W25Q32-like JEDEC SPI NOR (EF 40 16) with JESD216 SFDP and 16 KiB writable NOR memory.</summary>
+internal sealed class VirtualSpiNorChip : VirtualSpiSlave
 {
     private static readonly byte[] Sfdp = BuildSfdp();
+    private readonly byte[] memory = new byte[16 * 1024];
+    private bool wel;
+    private int wip;
+
+    public VirtualSpiNorChip(string cs, string sck, string mosi, string miso)
+        : base(cs, sck, mosi, miso)
+    {
+        Array.Fill(memory, (byte)0xFF);
+    }
 
     private static byte[] BuildSfdp()
     {
@@ -132,7 +146,40 @@ internal sealed class VirtualSpiNorChip(string cs, string sck, string mosi, stri
             case 0x9F:
                 return (SpiAction.Respond, [0xEF, 0x40, 0x16]);
             case 0x05:
-                return (SpiAction.Respond, [0x00]);
+            {
+                byte status = (byte)((wel ? 0x02 : 0x00) | (wip > 0 ? 0x01 : 0x00));
+                if (wip > 0) wip--;
+                return (SpiAction.Respond, [status]);
+            }
+
+            case 0x06:
+                wel = true;
+                return (SpiAction.Ignore, []);
+            case 0x04:
+                wel = false;
+                return (SpiAction.Ignore, []);
+            case 0x03:
+                if (bytes.Count < 4)
+                    return (SpiAction.NeedMore, []);
+                int readAddr = (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
+                byte[] readBuf = new byte[memory.Length];
+                for (int i = 0; i < readBuf.Length; i++)
+                    readBuf[i] = memory[(readAddr + i) % memory.Length];
+                return (SpiAction.Respond, readBuf);
+            case 0x20:
+                if (bytes.Count < 4)
+                    return (SpiAction.NeedMore, []);
+                if (wel)
+                {
+                    int secAddr = (((bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) & ~0xFFF) % memory.Length;
+                    Array.Fill(memory, (byte)0xFF, secAddr, Math.Min(4096, memory.Length - secAddr));
+                    wel = false;
+                    wip = 2;
+                }
+
+                return (SpiAction.Ignore, []);
+            case 0x02:
+                return (SpiAction.NeedMore, []);
             case 0x5A:
                 if (bytes.Count < 5)
                     return (SpiAction.NeedMore, []);
@@ -145,11 +192,43 @@ internal sealed class VirtualSpiNorChip(string cs, string sck, string mosi, stri
                 return (SpiAction.Ignore, []);
         }
     }
+
+    protected override void OnTransactionComplete(IReadOnlyList<byte> bytes)
+    {
+        if (bytes.Count >= 5 && bytes[0] == 0x02 && wel)
+        {
+            int addr = (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
+            int pageBase = addr & ~0xFF;
+            int col = addr & 0xFF;
+            for (int i = 4; i < bytes.Count; i++)
+            {
+                int target = (pageBase + ((col + (i - 4)) & 0xFF)) % memory.Length;
+                memory[target] &= bytes[i];
+            }
+
+            wel = false;
+            wip = 1;
+        }
+    }
 }
 
-/// <summary>Winbond W25N-like SPI NAND (EF AA 21): Reset, Read ID with a dummy byte, Get Feature.</summary>
-internal sealed class VirtualSpiNandChip(string cs, string sck, string mosi, string miso) : VirtualSpiSlave(cs, sck, mosi, miso)
+/// <summary>Winbond W25N-like SPI NAND (EF AA 21): Reset, Read ID, Get Feature, Block Erase, Page Program, and Page Read.</summary>
+internal sealed class VirtualSpiNandChip : VirtualSpiSlave
 {
+    private const int PageSize = 2048;
+    private const int PageCount = 4;
+    private readonly byte[] pages = new byte[PageSize * PageCount];
+    private readonly byte[] cache = new byte[PageSize];
+    private bool wel;
+    private int oip;
+
+    public VirtualSpiNandChip(string cs, string sck, string mosi, string miso)
+        : base(cs, sck, mosi, miso)
+    {
+        Array.Fill(pages, (byte)0xFF);
+        Array.Fill(cache, (byte)0xFF);
+    }
+
     protected override (SpiAction Action, byte[] Response) OnByte(IReadOnlyList<byte> bytes)
     {
         switch (bytes[0])
@@ -157,11 +236,121 @@ internal sealed class VirtualSpiNandChip(string cs, string sck, string mosi, str
             case 0x9F:
                 return bytes.Count < 2 ? (SpiAction.NeedMore, []) : (SpiAction.Respond, [0xEF, 0xAA, 0x21]);
             case 0x0F:
-                return bytes.Count < 2 ? (SpiAction.NeedMore, []) : (SpiAction.Respond, [0x00]);
+                if (bytes.Count < 2)
+                    return (SpiAction.NeedMore, []);
+                byte sr = (byte)((wel ? 0x02 : 0x00) | (oip > 0 ? 0x01 : 0x00));
+                if (oip > 0) oip--;
+                return (SpiAction.Respond, [sr]);
+            case 0x06:
+                wel = true;
+                return (SpiAction.Ignore, []);
+            case 0x04:
+                wel = false;
+                return (SpiAction.Ignore, []);
+            case 0xD8:
+                if (bytes.Count < 4)
+                    return (SpiAction.NeedMore, []);
+                if (wel)
+                {
+                    Array.Fill(pages, (byte)0xFF);
+                    wel = false;
+                    oip = 1;
+                }
+
+                return (SpiAction.Ignore, []);
+            case 0x02:
+                return (SpiAction.NeedMore, []);
+            case 0x10:
+                if (bytes.Count < 4)
+                    return (SpiAction.NeedMore, []);
+                if (wel)
+                {
+                    int page = ((bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) % PageCount;
+                    int pageBase = page * PageSize;
+                    for (int i = 0; i < PageSize; i++)
+                        pages[pageBase + i] &= cache[i];
+                    wel = false;
+                    oip = 1;
+                }
+
+                return (SpiAction.Ignore, []);
+            case 0x13:
+                if (bytes.Count < 4)
+                    return (SpiAction.NeedMore, []);
+                int rPage = ((bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) % PageCount;
+                Array.Copy(pages, rPage * PageSize, cache, 0, PageSize);
+                oip = 1;
+                return (SpiAction.Ignore, []);
+            case 0x03:
+                if (bytes.Count < 4)
+                    return (SpiAction.NeedMore, []);
+                int col = ((bytes[1] << 8) | bytes[2]) % PageSize;
+                byte[] slice = new byte[PageSize - col];
+                Array.Copy(cache, col, slice, 0, slice.Length);
+                return (SpiAction.Respond, slice);
             default:
                 return (SpiAction.Ignore, []);
         }
     }
+
+    protected override void OnTransactionComplete(IReadOnlyList<byte> bytes)
+    {
+        if (bytes.Count >= 4 && bytes[0] == 0x02)
+        {
+            int col = ((bytes[1] << 8) | bytes[2]) % PageSize;
+            Array.Fill(cache, (byte)0xFF);
+            for (int i = 3; i < bytes.Count && col + (i - 3) < PageSize; i++)
+                cache[col + (i - 3)] = bytes[i];
+        }
+    }
+}
+
+/// <summary>
+/// TI ADC12S101 behavioral model (12-bit 3-wire SPI Mode 3 SAR ADC):
+/// on falling CS# latches 4 leading zeros + 12-bit sample code; shifts MSB-first onto SDATA on each falling SCLK.
+/// </summary>
+internal sealed class VirtualAdc12S101Chip(string csNet, string sclkNet, string sdataNet, ushort sampleCode = 0x0A5C) : IVirtualChip
+{
+    private readonly ushort frame = (ushort)(sampleCode & 0x0FFF);
+    private int bitIndex = -1;
+    private bool sdata;
+    private bool driven;
+    private bool prevCs = true;
+    private bool prevSclk = true;
+
+    public void Evaluate(Func<string, bool> input)
+    {
+        bool cs = input(csNet);
+        bool sclk = input(sclkNet);
+
+        if (cs)
+        {
+            bitIndex = -1;
+            driven = false;
+            prevCs = true;
+            prevSclk = sclk;
+            return;
+        }
+
+        if (prevCs)
+        {
+            bitIndex = 0;
+            driven = false;
+        }
+
+        bool fallingSclk = !sclk && prevSclk;
+        if (fallingSclk && bitIndex >= 0 && bitIndex < 16)
+        {
+            sdata = ((frame >> (15 - bitIndex)) & 1) != 0;
+            driven = true;
+            bitIndex++;
+        }
+
+        prevCs = false;
+        prevSclk = sclk;
+    }
+
+    public bool? Drive(string net) => net == sdataNet && driven ? sdata : null;
 }
 
 /// <summary>Micron-like 8-bit asynchronous ONFI NAND: Reset, Read ID (0x20 = "ONFI", 0x00 = ID), Status, Parameter Page.</summary>

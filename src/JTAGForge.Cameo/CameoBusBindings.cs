@@ -49,11 +49,13 @@ internal static class CameoInteropHelpers
 public sealed class CameoSpiBus
 {
     private readonly ISpiBus bus;
+    private readonly JtagCapabilities granted;
     private readonly CancellationToken ct;
 
-    internal CameoSpiBus(ISpiBus bus, CancellationToken ct)
+    internal CameoSpiBus(ISpiBus bus, JtagCapabilities granted, CancellationToken ct)
     {
         this.bus = bus;
+        this.granted = granted;
         this.ct = ct;
     }
 
@@ -118,6 +120,72 @@ public sealed class CameoSpiBus
         return res.TryGetValue(out SpiNandCopperReport? r, out JtagError? err)
             ? CameoResult<CameoSpiNandReport, CameoJtagError>.Ok(new CameoSpiNandReport(r.ManufacturerId, r.DeviceId, r.StatusFeature))
             : CameoResult<CameoSpiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Reads <paramref name="length"/> bytes from JEDEC SPI NOR starting at 24-bit <paramref name="address"/> (non-destructive).</summary>
+    [Expose("read_nor")]
+    public CameoResult<int[], CameoJtagError> ReadNor(int address, int length)
+    {
+        if (address < 0)
+            return CameoResult<int[], CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"Address must be non-negative, got {address}."));
+        Result<byte[], JtagError> res = SpiNorProgrammer.ReadAsync(bus, (uint)address, length, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out byte[]? rx, out JtagError? err)
+            ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(rx))
+            : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Erases (optional), programs, and verifies JEDEC SPI NOR flash (requires <see cref="JtagCapabilities.FlashWrite"/>).</summary>
+    [Expose("program_nor")]
+    public CameoResult<CameoSpiNorProgramSummary, CameoJtagError> ProgramNor(int address, int[] dataBytes, bool eraseSectors = true)
+    {
+        if ((granted & JtagCapabilities.FlashWrite) != JtagCapabilities.FlashWrite)
+            return CameoResult<CameoSpiNorProgramSummary, CameoJtagError>.Err(
+                new CameoJtagError("UNAUTHORIZED", "Flash programming requires capability FlashWrite, which was not granted at startup."));
+        if (address < 0)
+            return CameoResult<CameoSpiNorProgramSummary, CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"Address must be non-negative, got {address}."));
+        if (!CameoInteropHelpers.ToBytes(dataBytes, nameof(dataBytes)).TryGetValue(out byte[]? bytes, out JtagError? byteErr))
+            return CameoResult<CameoSpiNorProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
+
+        Result<SpiNorProgramReport, JtagError> res = SpiNorProgrammer.ProgramAndVerifyAsync(bus, (uint)address, bytes, eraseSectors, ct)
+            .AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out SpiNorProgramReport? r, out JtagError? err)
+            ? CameoResult<CameoSpiNorProgramSummary, CameoJtagError>.Ok(new CameoSpiNorProgramSummary(
+                (int)r.Address, r.BytesProgrammed, r.SectorsErased, r.PagesProgrammed, r.Verified))
+            : CameoResult<CameoSpiNorProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Reads <paramref name="length"/> bytes from a SPI NAND page (non-destructive).</summary>
+    [Expose("read_nand_page")]
+    public CameoResult<int[], CameoJtagError> ReadNandPage(int pageAddress, int columnAddress, int length)
+    {
+        if (pageAddress < 0 || columnAddress is < 0 or > ushort.MaxValue)
+            return CameoResult<int[], CameoJtagError>.Err(new CameoJtagError("VALIDATION", "Invalid SPI NAND page or column address."));
+        Result<byte[], JtagError> res = SpiNandProgrammer.ReadPageAsync(bus, (uint)pageAddress, (ushort)columnAddress, length, ct)
+            .AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out byte[]? rx, out JtagError? err)
+            ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(rx))
+            : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Erases block (optional), programs a SPI NAND page, and verifies readback (requires <see cref="JtagCapabilities.FlashWrite"/>).</summary>
+    [Expose("program_nand_page")]
+    public CameoResult<CameoSpiNandProgramSummary, CameoJtagError> ProgramNandPage(
+        int pageAddress, int columnAddress, int[] dataBytes, bool eraseBlock = true)
+    {
+        if ((granted & JtagCapabilities.FlashWrite) != JtagCapabilities.FlashWrite)
+            return CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(
+                new CameoJtagError("UNAUTHORIZED", "Flash programming requires capability FlashWrite, which was not granted at startup."));
+        if (pageAddress < 0 || columnAddress is < 0 or > ushort.MaxValue)
+            return CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(new CameoJtagError("VALIDATION", "Invalid SPI NAND page or column address."));
+        if (!CameoInteropHelpers.ToBytes(dataBytes, nameof(dataBytes)).TryGetValue(out byte[]? bytes, out JtagError? byteErr))
+            return CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
+
+        Result<SpiNandProgramReport, JtagError> res = SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, (uint)pageAddress, (ushort)columnAddress, bytes, eraseBlock, ct)
+            .AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out SpiNandProgramReport? r, out JtagError? err)
+            ? CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Ok(new CameoSpiNandProgramSummary(
+                (int)r.PageAddress, r.ColumnAddress, r.BytesProgrammed, r.BlockErased, r.Verified))
+            : CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
 }
 
@@ -274,5 +342,62 @@ public sealed class CameoI2cBus
             ? CameoResult<CameoI2cScanResult, CameoJtagError>.Ok(new CameoI2cScanResult(
                 CameoInteropHelpers.ToInts(r.FoundAddresses.ToArray()), r.ProbedCount, r.SclHighIdle, r.SdaHighIdle))
             : CameoResult<CameoI2cScanResult, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+}
+
+/// <summary>
+/// Cameo-JTAG host binding for a fence-checked boundary-scan GPIO bus (<see cref="IGpioBus"/>).
+/// <satisfies id="JF-LANG-001"/>
+/// <satisfies id="JF-BUS-001"/>
+/// </summary>
+public sealed class CameoGpioBus
+{
+    private readonly IGpioBus bus;
+    private readonly CancellationToken ct;
+
+    internal CameoGpioBus(IGpioBus bus, CancellationToken ct)
+    {
+        this.bus = bus;
+        this.ct = ct;
+    }
+
+    /// <summary>Drives a pin high or low.</summary>
+    [Expose("write_pin")]
+    public CameoResult<bool, CameoJtagError> WritePin(string pin, bool high)
+    {
+        Result<Unit, JtagError> res = bus.WritePinAsync(pin, high, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetError(out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err))
+            : CameoResult<bool, CameoJtagError>.Ok(true);
+    }
+
+    /// <summary>Releases a pin to Hi-Z.</summary>
+    [Expose("release_pin")]
+    public CameoResult<bool, CameoJtagError> ReleasePin(string pin)
+    {
+        Result<Unit, JtagError> res = bus.ReleasePinAsync(pin, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetError(out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err))
+            : CameoResult<bool, CameoJtagError>.Ok(true);
+    }
+
+    /// <summary>Reads the current logic level of a pin.</summary>
+    [Expose("read_pin")]
+    public CameoResult<bool, CameoJtagError> ReadPin(string pin)
+    {
+        Result<bool, JtagError> res = bus.ReadPinAsync(pin, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out bool level, out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Ok(level)
+            : CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Pulses a pin active/inactive for <paramref name="cycles"/> cycles and returns observed readback levels.</summary>
+    [Expose("pulse_pin")]
+    public CameoResult<bool[], CameoJtagError> PulsePin(string pin, bool activeHigh, int cycles = 1)
+    {
+        Result<IReadOnlyList<bool>, JtagError> res = bus.PulsePinAsync(pin, activeHigh, cycles, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out IReadOnlyList<bool>? levels, out JtagError? err)
+            ? CameoResult<bool[], CameoJtagError>.Ok([.. levels])
+            : CameoResult<bool[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
 }

@@ -1,0 +1,72 @@
+// JTAGForge Cameo-JTAG pluggable chip-driver demo:
+// Imports pure Cameo-JTAG chip modules (ADC12S101 3-wire SPI Mode 3, AT24 I2C EEPROM, and SPI NOR).
+
+import { create_adc12s101 } from "chips/adc12s101"
+import { create_at24 } from "chips/at24_eeprom"
+import { create_spi_nor } from "chips/spi_nor_flash"
+
+@board("copper-bench")
+@safety(forbid = "PWR_EN,M1")
+@test("adc12s101_3wire_mode3", req = "JF-LANG-001")
+let adcBusRes = jtag.spi("ADC_CS_N", "ADC_SCLK", "", "ADC_SDATA", 0, 3)
+let adcStatus = match adcBusRes {
+    Ok(bus) => {
+        let adc = create_adc12s101(bus, 3.3)
+        let raw = adc.read_raw()
+        let volts = adc.read_volts()
+        jtag.assert_true("adc_read_ok", raw.isOk(), "ADC12S101 3-wire Mode 3 read")
+        if raw.isOk() {
+            jtag.assert_eq("adc_code", 0x0A5C, raw.value(), "expected virtual ADC12S101 sample 0x0A5C")
+        }
+        if volts.isOk() {
+            let v = volts.value()
+            jtag.assert_true("adc_volts_in_range", v > 2.13 && v < 2.15, "expected ~2.137 V")
+        }
+        match raw {
+            Ok(code) => "ADC:" .. tostring(code),
+            Err(e) => "ADC:ERR:" .. e.code
+        }
+    },
+    Err(e) => {
+        jtag.assert_true("adc_bus_open", false, e.code .. ": " .. e.message)
+        "ADC:ERR:" .. e.code
+    }
+}
+
+@test("at24_eeprom_roundtrip", req = "JF-DEV-001")
+let i2cRes = jtag.i2c("I2C_SCL", "I2C_SDA")
+let eepromStatus = match i2cRes {
+    Ok(bus) => {
+        let eeprom = create_at24(bus, 0x50)
+        let wr = eeprom.write_and_verify(0x20, { 0xCA, 0xFE, 0x42 })
+        jtag.assert_true("at24_write_verify", wr.isOk(), "AT24Cxx write + readback verify")
+        match wr {
+            Ok(_) => "EEPROM:OK",
+            Err(e) => "EEPROM:ERR:" .. e.code
+        }
+    },
+    Err(e) => {
+        jtag.assert_true("i2c_open", false, e.code)
+        "EEPROM:ERR:" .. e.code
+    }
+}
+
+@test("spi_nor_chip_module", req = "JF-DEV-002")
+let norRes = jtag.spi("CS_N", "SCK", "MOSI", "MISO")
+let norStatus = match norRes {
+    Ok(bus) => {
+        let flash = create_spi_nor(bus)
+        let chk = flash.verify_copper(0xEF, 0x40, 0x16)
+        jtag.assert_true("nor_copper_ok", chk.isOk(), "SPI NOR via chips/spi_nor_flash.cameo")
+        match chk {
+            Ok(_) => "NOR:OK",
+            Err(e) => "NOR:ERR:" .. e.code
+        }
+    },
+    Err(e) => {
+        jtag.assert_true("nor_open", false, e.code)
+        "NOR:ERR:" .. e.code
+    }
+}
+
+return adcStatus, eepromStatus, norStatus

@@ -19,5 +19,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Prelude\jtag.d.tl" LogicalName="jtag.d.tl" />
+    <None Include="..\..\chips\*.cameo" Link="chips\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
