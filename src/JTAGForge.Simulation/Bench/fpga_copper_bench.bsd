@@ -1,0 +1,99 @@
+-- JTAGForge simulated copper-test bench (NOT a vendor BSDL).
+-- Clean-room, hand-written boundary-scan description of an FPGA wired to a SPI NOR flash, a SPI NAND flash,
+-- a parallel 8-bit ONFI NAND and an I2C device. It exists to exercise copper-verification drivers in the
+-- virtual PCB. Real bench work must use the vendor BSDL for the exact device and package.
+
+entity FPGA_COPPER_BENCH is
+  generic (PHYSICAL_PIN_MAP : string := "PG256");
+  port (
+    TCK : in bit; TDI : in bit; TDO : out bit; TMS : in bit;
+    CS_N, NAND_CS_N, SCK, MOSI : inout bit;
+    MISO : in bit;
+    NAND_CE_N, NAND_CLE, NAND_ALE, NAND_WE_N, NAND_RE_N : inout bit;
+    NAND_RB_N : in bit;
+    NAND_IO : inout bit_vector(7 downto 0);
+    I2C_SCL, I2C_SDA, LOOP_A, LOOP_B : inout bit;
+    PWR_EN : out bit
+  );
+  use STD_1149_1_2001.all;
+  constant PG256 : PIN_MAP_STRING :=
+    "TCK : F5, TDI : F6, TDO : F7, TMS : F8, " &
+    "CS_N : L14, NAND_CS_N : L15, SCK : L16, MOSI : K14, MISO : K15, " &
+    "NAND_CE_N : A12, NAND_CLE : B12, NAND_ALE : C12, NAND_WE_N : D12, NAND_RE_N : E12, NAND_RB_N : F12, " &
+    "NAND_IO : (G1, G2, G3, G4, H1, H2, H3, H4), " &
+    "I2C_SCL : J1, I2C_SDA : J2, LOOP_A : P1, LOOP_B : P2, PWR_EN : M1";
+  attribute INSTRUCTION_LENGTH of FPGA_COPPER_BENCH : entity is 8;
+  attribute INSTRUCTION_OPCODE of FPGA_COPPER_BENCH : entity is
+    "BYPASS (11111111), EXTEST (00000000), SAMPLE (00000001), PRELOAD (00000010), IDCODE (00000011)";
+  attribute INSTRUCTION_CAPTURE of FPGA_COPPER_BENCH : entity is "XXXXXX01";
+  attribute IDCODE_REGISTER of FPGA_COPPER_BENCH : entity is "0000" & "0000000000000000" & "10000001101" & "1";
+  attribute BOUNDARY_LENGTH of FPGA_COPPER_BENCH : entity is 67;
+  attribute BOUNDARY_REGISTER of FPGA_COPPER_BENCH : entity is
+    "0 (BC_1, *, controlr, 1), " &
+    "1 (BC_1, CS_N, output3, X, 0, 1, Z), " &
+    "2 (BC_1, CS_N, input, X), " &
+    "3 (BC_1, *, controlr, 1), " &
+    "4 (BC_1, NAND_CS_N, output3, X, 3, 1, Z), " &
+    "5 (BC_1, NAND_CS_N, input, X), " &
+    "6 (BC_1, *, controlr, 1), " &
+    "7 (BC_1, SCK, output3, X, 6, 1, Z), " &
+    "8 (BC_1, SCK, input, X), " &
+    "9 (BC_1, *, controlr, 1), " &
+    "10 (BC_1, MOSI, output3, X, 9, 1, Z), " &
+    "11 (BC_1, MOSI, input, X), " &
+    "12 (BC_1, MISO, input, X), " &
+    "13 (BC_1, *, controlr, 1), " &
+    "14 (BC_1, NAND_CE_N, output3, X, 13, 1, Z), " &
+    "15 (BC_1, NAND_CE_N, input, X), " &
+    "16 (BC_1, *, controlr, 1), " &
+    "17 (BC_1, NAND_CLE, output3, X, 16, 1, Z), " &
+    "18 (BC_1, NAND_CLE, input, X), " &
+    "19 (BC_1, *, controlr, 1), " &
+    "20 (BC_1, NAND_ALE, output3, X, 19, 1, Z), " &
+    "21 (BC_1, NAND_ALE, input, X), " &
+    "22 (BC_1, *, controlr, 1), " &
+    "23 (BC_1, NAND_WE_N, output3, X, 22, 1, Z), " &
+    "24 (BC_1, NAND_WE_N, input, X), " &
+    "25 (BC_1, *, controlr, 1), " &
+    "26 (BC_1, NAND_RE_N, output3, X, 25, 1, Z), " &
+    "27 (BC_1, NAND_RE_N, input, X), " &
+    "28 (BC_1, NAND_RB_N, input, X), " &
+    "29 (BC_1, *, controlr, 1), " &
+    "30 (BC_1, NAND_IO(7), output3, X, 29, 1, Z), " &
+    "31 (BC_1, NAND_IO(7), input, X), " &
+    "32 (BC_1, *, controlr, 1), " &
+    "33 (BC_1, NAND_IO(6), output3, X, 32, 1, Z), " &
+    "34 (BC_1, NAND_IO(6), input, X), " &
+    "35 (BC_1, *, controlr, 1), " &
+    "36 (BC_1, NAND_IO(5), output3, X, 35, 1, Z), " &
+    "37 (BC_1, NAND_IO(5), input, X), " &
+    "38 (BC_1, *, controlr, 1), " &
+    "39 (BC_1, NAND_IO(4), output3, X, 38, 1, Z), " &
+    "40 (BC_1, NAND_IO(4), input, X), " &
+    "41 (BC_1, *, controlr, 1), " &
+    "42 (BC_1, NAND_IO(3), output3, X, 41, 1, Z), " &
+    "43 (BC_1, NAND_IO(3), input, X), " &
+    "44 (BC_1, *, controlr, 1), " &
+    "45 (BC_1, NAND_IO(2), output3, X, 44, 1, Z), " &
+    "46 (BC_1, NAND_IO(2), input, X), " &
+    "47 (BC_1, *, controlr, 1), " &
+    "48 (BC_1, NAND_IO(1), output3, X, 47, 1, Z), " &
+    "49 (BC_1, NAND_IO(1), input, X), " &
+    "50 (BC_1, *, controlr, 1), " &
+    "51 (BC_1, NAND_IO(0), output3, X, 50, 1, Z), " &
+    "52 (BC_1, NAND_IO(0), input, X), " &
+    "53 (BC_1, *, controlr, 1), " &
+    "54 (BC_1, I2C_SCL, output3, X, 53, 1, Z), " &
+    "55 (BC_1, I2C_SCL, input, X), " &
+    "56 (BC_1, *, controlr, 1), " &
+    "57 (BC_1, I2C_SDA, output3, X, 56, 1, Z), " &
+    "58 (BC_1, I2C_SDA, input, X), " &
+    "59 (BC_1, *, controlr, 1), " &
+    "60 (BC_1, LOOP_A, output3, X, 59, 1, Z), " &
+    "61 (BC_1, LOOP_A, input, X), " &
+    "62 (BC_1, *, controlr, 1), " &
+    "63 (BC_1, LOOP_B, output3, X, 62, 1, Z), " &
+    "64 (BC_1, LOOP_B, input, X), " &
+    "65 (BC_1, *, controlr, 1), " &
+    "66 (BC_1, PWR_EN, output3, X, 65, 1, Z)";
+end FPGA_COPPER_BENCH;

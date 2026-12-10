@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
+    <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
+    <ProjectReference Include="..\JTAGForge.Tap\JTAGForge.Tap.csproj" />
+    <ProjectReference Include="..\JTAGForge.Netlist\JTAGForge.Netlist.csproj" />
+    <ProjectReference Include="..\JTAGForge.Buses\JTAGForge.Buses.csproj" />
+    <ProjectReference Include="..\JTAGForge.Devices\JTAGForge.Devices.csproj" />
+    <ProjectReference Include="$(FpgaLoaderAbstractionsProject)" />
+    <ProjectReference Include="$(RailwayForgeProject)" />
+    <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Bench\fpga_copper_bench.bsd" LogicalName="fpga_copper_bench.bsd" />
+  </ItemGroup>
+</Project>

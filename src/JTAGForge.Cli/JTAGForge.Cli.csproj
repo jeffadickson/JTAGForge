@@ -5,6 +5,9 @@
     <RootNamespace>JTAGForge.Cli</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="JTAGForge.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
     <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
     <ProjectReference Include="..\JTAGForge.Cameo\JTAGForge.Cameo.csproj" />

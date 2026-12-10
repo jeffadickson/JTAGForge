@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
+    <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
+    <ProjectReference Include="..\JTAGForge.Tap\JTAGForge.Tap.csproj" />
+    <ProjectReference Include="$(CameoFstProject)" />
+    <ProjectReference Include="$(LogForgeStaticLoggerProject)" />
+    <ProjectReference Include="$(RailwayForgeProject)" />
+    <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -9,6 +9,10 @@
     <Project Path="src/JTAGForge.Bsdl/JTAGForge.Bsdl.csproj" />
     <Project Path="src/JTAGForge.Cameo/JTAGForge.Cameo.csproj" />
     <Project Path="src/JTAGForge.Tap/JTAGForge.Tap.csproj" />
+    <Project Path="src/JTAGForge.Netlist/JTAGForge.Netlist.csproj" />
+    <Project Path="src/JTAGForge.Buses/JTAGForge.Buses.csproj" />
+    <Project Path="src/JTAGForge.Devices/JTAGForge.Devices.csproj" />
+    <Project Path="src/JTAGForge.Simulation/JTAGForge.Simulation.csproj" />
     <Project Path="src/JTAGForge.Commands/JTAGForge.Commands.csproj" />
     <Project Path="src/JTAGForge.Sdk/JTAGForge.Sdk.csproj" />
     <Project Path="src/JTAGForge.Cli/JTAGForge.Cli.csproj" />

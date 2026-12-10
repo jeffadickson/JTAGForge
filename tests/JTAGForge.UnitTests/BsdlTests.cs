@@ -185,7 +185,7 @@ public class BsdlParserTests
         }, iter: 400);
     }
 
-    private static string Path(string name) => Fixtures.Path(name);
+    private static string Path(string name) => Fixtures.FixturePath(name);
 }
 
 /// <summary>Cell-graph tests.</summary>

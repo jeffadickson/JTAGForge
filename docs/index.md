@@ -22,5 +22,13 @@ read-only-by-default MCP server.
 
 Phase 1: clean-room BSDL lexer/parser/cell graph, bit-accurate boundary-scan chain simulator, chain
 discovery, SAMPLE, safe EXTEST arming (PRELOAD before EXTEST) and single-batch fence-checked EXTEST.
-All Phase 1 evidence is simulated; no bench hardware has been exercised yet.
-See [Architecture](architecture.md) and [Requirements](requirements.md).
+
+Phase 2 & 3: clean-room netlist importers (PCBForge JSON, IPC-D-356, KiCad S-expression) and
+`NetlistSafetyCompiler`; batched BSDL bus drivers (`BsdlSpiBus`, `BsdlNand8Bus`, `BsdlI2cBus`) with
+headless `.fst` waveform export; external-chip copper verifiers (JEDEC SPI NOR + SFDP, SPI NAND,
+8-bit parallel ONFI NAND + CRC-16, I2C scanner); fault-injecting `VirtualPcbBoard`; and shared
+CLI, SDK, and MCP command wiring.
+
+All Phase 1–3 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
+bench hardware has been exercised yet.
+See [Architecture](architecture.md), [Device Library](device-library.md), [CLI & MCP](cli-and-mcp.md), and [Requirements](requirements.md).

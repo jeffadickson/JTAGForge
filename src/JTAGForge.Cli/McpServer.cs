@@ -12,7 +12,20 @@ namespace JTAGForge.Cli;
 /// </summary>
 internal static class McpServer
 {
-    private static readonly string[] ExposedTools = ["system.info", "cameo.preflight", "pin.check_safety", "bsdl.parse", "chain.scan", "pin.sample"];
+    private static readonly string[] ExposedTools =
+    [
+        "system.info",
+        "cameo.preflight",
+        "pin.check_safety",
+        "bsdl.parse",
+        "chain.scan",
+        "pin.sample",
+        "netlist.safety_check",
+        "copper.verify_spi_nor",
+        "copper.verify_spi_nand",
+        "copper.verify_onfi_nand",
+        "copper.scan_i2c",
+    ];
 
     public static async Task<int> RunAsync(JtagCommandRegistry registry, TextReader input, TextWriter output, TextWriter error)
     {

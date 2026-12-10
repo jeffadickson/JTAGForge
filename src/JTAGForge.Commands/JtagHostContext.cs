@@ -1,6 +1,10 @@
 using FpgaLoader.Abstractions.Transports;
 using JTAGForge.Bsdl;
+using JTAGForge.Buses;
+using JTAGForge.Devices;
+using JTAGForge.Simulation;
 using JTAGForge.Tap;
+using RailwayForge;
 
 namespace JTAGForge.Commands;
 
@@ -17,6 +21,7 @@ public sealed record class JtagHostContext(
     PinSafetyPolicy SafetyPolicy)
 {
     private static readonly Lazy<BsdlModel> BenchModel = new(BoundaryScanSimulatedTransport.LoadBenchModel);
+    private static readonly Lazy<BsdlModel> CopperModel = new(VirtualPcbBoard.LoadCopperBenchModel);
 
     /// <summary>Default read-only simulated host for the Tang Primer 20K Dock bench model.</summary>
     public static JtagHostContext ReadOnlySimulated { get; } = new(
@@ -24,8 +29,14 @@ public sealed record class JtagHostContext(
         JtagCapabilities.ReadOnly,
         new PinSafetyPolicy(["VCC_3V3", "GND", "FPGA_DONE", "PWR_EN"]));
 
+    /// <summary>True when the pinned probe is a simulated endpoint.</summary>
+    public bool IsSimulated => ProbeEndpoint.StartsWith("simulated://", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Creates the probe transport. Pinned at startup; callers cannot choose an endpoint.</summary>
     public Func<IBatchedJtagTransport> TransportFactory { get; init; } = BoundaryScanSimulatedTransport.CreateTangPrimer20kBench;
+
+    /// <summary>Optional virtual copper-bench factory (only configured on simulated copper-bench hosts).</summary>
+    public Func<IReadOnlyList<BoardFault>, Result<VirtualPcbBoard, JtagError>>? CopperBenchFactory { get; init; }
 
     /// <summary>Declared scan chain (TDO-nearest first) used for sampling and EXTEST.</summary>
     public IReadOnlyList<ChainTap> Chain { get; init; } = [new ChainTap("U1", 8, BenchModel.Value, 0x0000081Bu)];
@@ -33,8 +44,24 @@ public sealed record class JtagHostContext(
     /// <summary>BSDL catalog used to identify discovered devices.</summary>
     public IReadOnlyList<BsdlModel> Catalog { get; init; } = [BenchModel.Value];
 
-    /// <summary>Directory that <c>bsdl.parse</c> may read BSDL files from; paths outside it are rejected.</summary>
+    /// <summary>Directory that file-reading and waveform-export commands are confined to; paths outside it are rejected.</summary>
     public string WorkspaceRoot { get; init; } = Directory.GetCurrentDirectory();
+
+    /// <summary>
+    /// Creates a simulated host wired to the virtual copper-test bench (SPI NOR, SPI NAND, ONFI NAND, and I2C).
+    /// Defaults to read-only capabilities; pass <see cref="JtagCapabilities.ExtestDrive"/> to enable copper verification.
+    /// </summary>
+    public static JtagHostContext CopperBenchSimulated(JtagCapabilities granted = JtagCapabilities.ReadOnly) =>
+        new("simulated://copper-bench", granted, new PinSafetyPolicy(["PWR_EN", "M1"]))
+        {
+            TransportFactory = () =>
+                VirtualPcbBoard.CreateCopperBench().TryGetValue(out VirtualPcbBoard? board, out JtagError? err)
+                    ? board.Transport
+                    : throw new InvalidOperationException($"Failed to initialize simulated copper bench: {err.Message}"),
+            Chain = [new ChainTap("U1", 8, CopperModel.Value, 0x0000081Bu)],
+            Catalog = [CopperModel.Value],
+            CopperBenchFactory = faults => VirtualPcbBoard.CreateCopperBench(faults),
+        };
 
     /// <summary>Returns a copy with additional capabilities granted.</summary>
     public JtagHostContext WithGranted(JtagCapabilities extra) =>
@@ -78,3 +105,8 @@ public sealed record class BsdlSummary(
 /// <param name="Entity">Device entity.</param>
 /// <param name="Pins">Logic level per port.</param>
 public sealed record class PinSampleResult(int Tap, string Entity, IReadOnlyDictionary<string, bool> Pins);
+
+/// <summary>Result of <c>copper.verify_spi_nor</c>, including optional exported FST waveform metadata.</summary>
+/// <param name="Report">SPI NOR copper verification report.</param>
+/// <param name="Waveform">Exported FST waveform summary when <c>fstPath</c> was requested, otherwise null.</param>
+public sealed record class SpiNorCopperCommandResult(SpiNorCopperReport Report, FstExportSummary? Waveform);

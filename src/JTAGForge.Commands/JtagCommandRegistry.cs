@@ -2,7 +2,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FpgaLoader.Abstractions.Transports;
 using JTAGForge.Bsdl;
+using JTAGForge.Buses;
 using JTAGForge.CameoJtag;
+using JTAGForge.Devices;
+using JTAGForge.Netlist;
+using JTAGForge.Simulation;
 using JTAGForge.Tap;
 using LogForge.StaticLogger;
 using RailwayForge;
@@ -41,6 +45,11 @@ public sealed class JtagCommandRegistry
             new("pin.check_safety", "Check whether a pin or net may be driven.", JtagCapabilities.ReadOnly),
             new("cameo.preflight", "Type-check and hermetically run a Cameo-JTAG script.", JtagCapabilities.ReadOnly),
             new("pin.drive_dryrun", "Authorize and safety-check a pin drive without emitting any TCK edge.", JtagCapabilities.ExtestDrive),
+            new("netlist.safety_check", "Parse a board netlist (pcbforge, ipc356, or kicad) and derive the pin safety fence for a target device.", JtagCapabilities.ReadOnly),
+            new("copper.verify_spi_nor", "Verify SPI NOR flash copper connectivity (idle MISO, JEDEC ID, status, SFDP) without writing.", JtagCapabilities.ExtestDrive),
+            new("copper.verify_spi_nand", "Verify SPI NAND flash copper connectivity (reset, JEDEC ID, status) without writing.", JtagCapabilities.ExtestDrive),
+            new("copper.verify_onfi_nand", "Verify 8-bit parallel ONFI NAND copper connectivity (reset, R/B#, ONFI signature, ID, status, CRC-16) without writing.", JtagCapabilities.ExtestDrive),
+            new("copper.scan_i2c", "Scan the I2C bus for acknowledging devices and verify idle SCL/SDA pull-ups.", JtagCapabilities.ExtestDrive),
         ];
     }
 
@@ -74,26 +83,9 @@ public sealed class JtagCommandRegistry
     /// <summary>Parses a BSDL file; the path must resolve inside <see cref="JtagHostContext.WorkspaceRoot"/>.</summary>
     public Result<BsdlSummary, JtagError> ParseBsdlFile(string path) =>
         Run("bsdl.parse", () =>
-        {
-            string root = Path.GetFullPath(host.WorkspaceRoot);
-            string full;
-            try
-            {
-                full = Path.GetFullPath(path, root);
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                return new Result<BsdlSummary, JtagError>(new JtagError.Validation("path", $"Invalid path: {ex.Message}"));
-            }
-
-            string rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
-                return new Result<BsdlSummary, JtagError>(new JtagError.Validation("path", "Path is outside the workspace root."));
-            string ext = Path.GetExtension(full);
-            if (!ext.Equals(".bsd", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".bsdl", StringComparison.OrdinalIgnoreCase))
-                return new Result<BsdlSummary, JtagError>(new JtagError.Validation("path", "Only .bsd and .bsdl files may be read."));
-            return BsdlParser.ParseFile(full).Map(m => Summarize(m));
-        });
+            ResolveWorkspaceFile(path, "path", ".bsd", ".bsdl")
+                .Bind(BsdlParser.ParseFile)
+                .Map(m => Summarize(m)));
 
     /// <summary>Resets the pinned probe and discovers the scan chain.</summary>
     public async ValueTask<Result<IReadOnlyList<DiscoveredDevice>, JtagError>> ScanChainAsync(CancellationToken cancellationToken = default) =>
@@ -124,6 +116,116 @@ public sealed class JtagCommandRegistry
     /// <summary>Authorizes and safety-checks driving <paramref name="pin"/>; emits no TCK edge.</summary>
     public Result<Unit, JtagError> PinDriveDryRun(string pin) =>
         Run("pin.drive_dryrun", () => host.SafetyPolicy.CheckCanDrive(pin));
+
+    /// <summary>
+    /// Parses a board netlist (<c>pcbforge</c>, <c>ipc356</c>, or <c>kicad</c>) and compiles the pin safety fence for <paramref name="refDes"/>.
+    /// <satisfies id="JF-SAFE-002"/>
+    /// </summary>
+    public Result<NetlistSafetyReport, JtagError> CheckNetlistSafety(
+        string format, string source, string refDes, IEnumerable<string>? extraForbidden = null) =>
+        Run("netlist.safety_check", () =>
+            NetlistImporters.Parse(format, source)
+                .Bind(netlist => NetlistSafetyCompiler.CompilePolicy(netlist, refDes, extraForbidden)));
+
+    /// <summary>
+    /// Verifies SPI NOR flash copper connectivity without erasing or programming. Optionally exports an FST waveform inside <see cref="JtagHostContext.WorkspaceRoot"/>.
+    /// <satisfies id="JF-DEV-002"/>
+    /// <satisfies id="JF-OBS-002"/>
+    /// </summary>
+    public async ValueTask<Result<SpiNorCopperCommandResult, JtagError>> VerifySpiNorAsync(
+        string? faultSpecs = null, string? fstPath = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("copper.verify_spi_nor", async () =>
+        {
+            string? resolvedFst = null;
+            if (!string.IsNullOrWhiteSpace(fstPath))
+            {
+                if (!ResolveWorkspaceFile(fstPath, "fstPath", ".fst").TryGetValue(out resolvedFst, out JtagError? pathErr))
+                    return new Result<SpiNorCopperCommandResult, JtagError>(pathErr);
+            }
+
+            if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                return new Result<SpiNorCopperCommandResult, JtagError>(boardErr);
+
+            BsrWaveformRecorder? recorder = resolvedFst is not null ? new BsrWaveformRecorder() : null;
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!BsdlSpiBus.Create(session, board.Chain, board.TapIndex, board.NorPins, host.SafetyPolicy, recorder)
+                .TryGetValue(out BsdlSpiBus? bus, out JtagError? busErr))
+                return new Result<SpiNorCopperCommandResult, JtagError>(busErr);
+
+            Result<SpiNorCopperReport, JtagError> verified =
+                await JedecSpiNorVerifier.VerifyAsync(bus, board.NorExpectation, cancellationToken).ConfigureAwait(false);
+            if (!verified.TryGetValue(out SpiNorCopperReport? report, out JtagError? verifyErr))
+                return new Result<SpiNorCopperCommandResult, JtagError>(verifyErr);
+
+            if (recorder is null)
+                return new Result<SpiNorCopperCommandResult, JtagError>(new SpiNorCopperCommandResult(report, null));
+
+            if (!recorder.Export(resolvedFst!, "spi_nor").TryGetValue(out FstExportSummary? summary, out JtagError? exportErr))
+                return new Result<SpiNorCopperCommandResult, JtagError>(exportErr);
+
+            return new Result<SpiNorCopperCommandResult, JtagError>(new SpiNorCopperCommandResult(report, summary));
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Verifies SPI NAND flash copper connectivity (reset, JEDEC ID, status) without erasing or programming.
+    /// <satisfies id="JF-DEV-002"/>
+    /// </summary>
+    public async ValueTask<Result<SpiNandCopperReport, JtagError>> VerifySpiNandAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("copper.verify_spi_nand", async () =>
+        {
+            if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                return new Result<SpiNandCopperReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!BsdlSpiBus.Create(session, board.Chain, board.TapIndex, board.NandPins, host.SafetyPolicy)
+                .TryGetValue(out BsdlSpiBus? bus, out JtagError? busErr))
+                return new Result<SpiNandCopperReport, JtagError>(busErr);
+
+            return await SpiNandVerifier.VerifyAsync(bus, board.NandExpectation, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Verifies 8-bit parallel ONFI NAND copper connectivity (reset, R/B#, ONFI signature, ID, status, CRC-16) without writing.
+    /// <satisfies id="JF-DEV-003"/>
+    /// </summary>
+    public async ValueTask<Result<OnfiNandCopperReport, JtagError>> VerifyOnfiNandAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("copper.verify_onfi_nand", async () =>
+        {
+            if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                return new Result<OnfiNandCopperReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!BsdlNand8Bus.Create(session, board.Chain, board.TapIndex, board.OnfiPins, host.SafetyPolicy)
+                .TryGetValue(out BsdlNand8Bus? bus, out JtagError? busErr))
+                return new Result<OnfiNandCopperReport, JtagError>(busErr);
+
+            return await OnfiNand8Verifier.VerifyAsync(bus, board.OnfiExpectation, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Scans the I2C bus for acknowledging devices and verifies idle SCL/SDA pull-ups.
+    /// <satisfies id="JF-DEV-001"/>
+    /// </summary>
+    public async ValueTask<Result<I2cScanReport, JtagError>> ScanI2cAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("copper.scan_i2c", async () =>
+        {
+            if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                return new Result<I2cScanReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!BsdlI2cBus.Create(session, board.Chain, board.TapIndex, board.I2cPins, host.SafetyPolicy)
+                .TryGetValue(out BsdlI2cBus? bus, out JtagError? busErr))
+                return new Result<I2cScanReport, JtagError>(busErr);
+
+            return await I2cBusScanner.ScanAsync(bus, I2cBusScanner.DefaultAddresses, board.ExpectedI2cAddresses, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
 
     /// <summary>
     /// Invokes a command by identifier with string arguments and returns its JSON payload.
@@ -183,9 +285,80 @@ public sealed class JtagCommandRegistry
                 return model is null
                     ? new JtagError.Validation("model", "BSDL model JSON was empty.")
                     : ToJson(ValidateBsdl(model));
+            case "netlist.safety_check":
+            {
+                if (!TryArg(args, "format", out string format, out JtagError? eFmt)) return eFmt;
+                if (!TryArg(args, "source", out string netSource, out JtagError? eSrc)) return eSrc;
+                if (!TryArg(args, "refdes", out string refDes, out JtagError? eRef)) return eRef;
+                IEnumerable<string>? extra = args.TryGetValue("extraForbidden", out string? extraText) && !string.IsNullOrWhiteSpace(extraText)
+                    ? extraText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    : null;
+                return ToJson(CheckNetlistSafety(format, netSource, refDes, extra));
+            }
+
+            case "copper.verify_spi_nor":
+            {
+                args.TryGetValue("fault", out string? fault);
+                args.TryGetValue("fstPath", out string? fstPath);
+                return ToJson(await VerifySpiNorAsync(fault, fstPath, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "copper.verify_spi_nand":
+            {
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await VerifySpiNandAsync(fault, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "copper.verify_onfi_nand":
+            {
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await VerifyOnfiNandAsync(fault, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "copper.scan_i2c":
+            {
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await ScanI2cAsync(fault, cancellationToken).ConfigureAwait(false));
+            }
+
             default:
                 return new JtagError.Validation("command", $"Unknown command '{commandId}'.");
         }
+    }
+
+    private Result<string, JtagError> ResolveWorkspaceFile(string path, string argName, params string[] allowedExtensions)
+    {
+        string root = Path.GetFullPath(host.WorkspaceRoot);
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path, root);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return new JtagError.Validation(argName, $"Invalid path: {ex.Message}");
+        }
+
+        string rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            return new JtagError.Validation(argName, "Path is outside the workspace root.");
+
+        string ext = Path.GetExtension(full);
+        if (!allowedExtensions.Any(a => ext.Equals(a, StringComparison.OrdinalIgnoreCase)))
+            return new JtagError.Validation(argName, $"Only {string.Join(", ", allowedExtensions)} files are allowed.");
+
+        return full;
+    }
+
+    private Result<VirtualPcbBoard, JtagError> CreateCopperBoard(string? faultSpecs)
+    {
+        if (!string.IsNullOrWhiteSpace(faultSpecs) && !host.IsSimulated)
+            return new JtagError.Validation("fault", "Fault injection is only permitted on simulated probes.");
+
+        if (host.CopperBenchFactory is null)
+            return new JtagError.Validation("board", $"Copper bench is not configured on probe '{host.ProbeEndpoint}'. Start with '--board copper-bench' or JtagHostContext.CopperBenchSimulated.");
+
+        return BoardFault.ParseList(faultSpecs).Bind(faults => host.CopperBenchFactory(faults));
     }
 
     private static BsdlSummary Summarize(BsdlModel m) => new(

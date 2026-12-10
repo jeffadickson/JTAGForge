@@ -3,36 +3,116 @@ using JTAGForge;
 using JTAGForge.Cli;
 using JTAGForge.Commands;
 
-// jtagforge info | preflight <script> | bsdl parse <file> | chain scan | pin sample [--tap N]  (add --json for raw JSON)
-// jtagforge mcp [--simulate] [--enable-extest] [--enable-flash-write]
+// jtagforge info | preflight <script> | bsdl parse <file> | chain scan | pin sample [--tap N]
+// jtagforge netlist safety <format> <file> <refdes> [--json]
+// jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
+// jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]
 // Machine-readable output goes to stdout; diagnostics go to stderr.
 string[] cliArgs = args;
 if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
 {
     Console.Error.WriteLine("usage: jtagforge info | preflight <script.cameo> | bsdl parse <file.bsd> | chain scan | pin sample [--tap N] [--json]");
-    Console.Error.WriteLine("       jtagforge mcp [--simulate] [--enable-extest] [--enable-flash-write]");
+    Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
+    Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
+    Console.Error.WriteLine("       jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]");
     return cliArgs.Length == 0 ? 2 : 0;
 }
 
-bool json = cliArgs.Contains("--json");
-JtagHostContext host = JtagHostContext.ReadOnlySimulated;
-if (cliArgs.Contains("--enable-extest"))
-    host = host.WithGranted(JtagCapabilities.ExtestDrive);
-if (cliArgs.Contains("--enable-flash-write"))
-    host = host.WithGranted(JtagCapabilities.FlashWrite);
-
-string[] positional = cliArgs.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
+bool json = false;
+JtagCapabilities granted = JtagCapabilities.ReadOnly;
 int tap = 0;
-int tapFlag = Array.IndexOf(cliArgs, "--tap");
-if (tapFlag >= 0)
+string? board = null;
+string? injectFault = null;
+string? fstFile = null;
+var positional = new List<string>();
+
+for (int i = 0; i < cliArgs.Length; i++)
 {
-    if (tapFlag + 1 >= cliArgs.Length || !int.TryParse(cliArgs[tapFlag + 1], out tap))
+    string arg = cliArgs[i];
+    switch (arg)
     {
-        Console.Error.WriteLine("--tap requires an integer.");
+        case "--json":
+            json = true;
+            break;
+        case "--simulate":
+            break;
+        case "--enable-extest":
+            granted |= JtagCapabilities.ExtestDrive;
+            break;
+        case "--enable-flash-write":
+            granted |= JtagCapabilities.FlashWrite;
+            break;
+        case "--tap":
+            if (i + 1 >= cliArgs.Length || !int.TryParse(cliArgs[++i], out tap))
+            {
+                Console.Error.WriteLine("--tap requires an integer.");
+                return 2;
+            }
+
+            break;
+        case "--board":
+            if (i + 1 >= cliArgs.Length)
+            {
+                Console.Error.WriteLine("--board requires a value (e.g., copper-bench).");
+                return 2;
+            }
+
+            board = cliArgs[++i];
+            break;
+        case "--inject-fault":
+            if (i + 1 >= cliArgs.Length)
+            {
+                Console.Error.WriteLine("--inject-fault requires a fault spec (e.g., short:MOSI:SCK).");
+                return 2;
+            }
+
+            injectFault = cliArgs[++i];
+            break;
+        case "--fst":
+            if (i + 1 >= cliArgs.Length)
+            {
+                Console.Error.WriteLine("--fst requires an output .fst file path.");
+                return 2;
+            }
+
+            fstFile = cliArgs[++i];
+            break;
+        default:
+            positional.Add(arg);
+            break;
+    }
+}
+
+if (positional.Count == 0)
+{
+    Console.Error.WriteLine("missing command. Run with --help for usage.");
+    return 2;
+}
+
+JtagHostContext host;
+if (board is not null)
+{
+    if (string.Equals(board, "copper-bench", StringComparison.OrdinalIgnoreCase))
+    {
+        host = JtagHostContext.CopperBenchSimulated(granted);
+    }
+    else if (string.Equals(board, "tang-primer-20k", StringComparison.OrdinalIgnoreCase))
+    {
+        host = JtagHostContext.ReadOnlySimulated.WithGranted(granted);
+    }
+    else
+    {
+        Console.Error.WriteLine($"unknown board '{board}'. Use 'copper-bench' or 'tang-primer-20k'.");
         return 2;
     }
-
-    positional = positional.Where(p => p != cliArgs[tapFlag + 1]).ToArray();
+}
+else if (positional[0] == "copper")
+{
+    host = JtagHostContext.CopperBenchSimulated(granted);
+}
+else
+{
+    host = JtagHostContext.ReadOnlySimulated.WithGranted(granted);
 }
 
 switch (positional[0])
@@ -42,7 +122,7 @@ switch (positional[0])
 
     case "preflight":
     {
-        if (positional.Length < 2 || !File.Exists(positional[1]))
+        if (positional.Count < 2 || !File.Exists(positional[1]))
         {
             Console.Error.WriteLine("preflight requires an existing script path.");
             return 2;
@@ -55,7 +135,7 @@ switch (positional[0])
         }), json);
     }
 
-    case "bsdl" when positional.Length >= 3 && positional[1] == "parse":
+    case "bsdl" when positional.Count >= 3 && positional[1] == "parse":
     {
         // The operator named this file explicitly, so its directory is the workspace for this one call.
         string full = Path.GetFullPath(positional[2]);
@@ -63,12 +143,59 @@ switch (positional[0])
         return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("bsdl.parse", new Dictionary<string, string> { ["path"] = full }), json);
     }
 
-    case "chain" when positional.Length >= 2 && positional[1] == "scan":
+    case "chain" when positional.Count >= 2 && positional[1] == "scan":
         return Print(await new JtagCommandRegistry(host).InvokeAsync("chain.scan", new Dictionary<string, string>()), json);
 
-    case "pin" when positional.Length >= 2 && positional[1] == "sample":
+    case "pin" when positional.Count >= 2 && positional[1] == "sample":
         return Print(await new JtagCommandRegistry(host).InvokeAsync("pin.sample",
             new Dictionary<string, string> { ["tap"] = tap.ToString(System.Globalization.CultureInfo.InvariantCulture) }), json);
+
+    case "netlist" when positional.Count >= 5 && positional[1] == "safety":
+    {
+        if (!File.Exists(positional[3]))
+        {
+            Console.Error.WriteLine($"netlist file '{positional[3]}' not found.");
+            return 2;
+        }
+
+        return Print(await new JtagCommandRegistry(host).InvokeAsync("netlist.safety_check", new Dictionary<string, string>
+        {
+            ["format"] = positional[2],
+            ["source"] = File.ReadAllText(positional[3]),
+            ["refdes"] = positional[4],
+        }), json);
+    }
+
+    case "copper" when positional.Count >= 2:
+    {
+        string? commandId = positional[1] switch
+        {
+            "spi-nor" => "copper.verify_spi_nor",
+            "spi-nand" => "copper.verify_spi_nand",
+            "onfi-nand" => "copper.verify_onfi_nand",
+            "i2c-scan" => "copper.scan_i2c",
+            _ => null,
+        };
+        if (commandId is null)
+        {
+            Console.Error.WriteLine($"unknown copper command '{positional[1]}'. Use spi-nor, spi-nand, onfi-nand, or i2c-scan.");
+            return 2;
+        }
+
+        var cmdArgs = new Dictionary<string, string>();
+        if (!string.IsNullOrWhiteSpace(injectFault))
+            cmdArgs["fault"] = injectFault;
+
+        JtagHostContext cliHost = host;
+        if (commandId == "copper.verify_spi_nor" && !string.IsNullOrWhiteSpace(fstFile))
+        {
+            string fullFst = Path.GetFullPath(fstFile);
+            cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(fullFst) ?? Directory.GetCurrentDirectory() };
+            cmdArgs["fstPath"] = fullFst;
+        }
+
+        return Print(await new JtagCommandRegistry(cliHost).InvokeAsync(commandId, cmdArgs), json);
+    }
 
     case "mcp":
         return await McpServer.RunAsync(new JtagCommandRegistry(host), Console.In, Console.Out, Console.Error);

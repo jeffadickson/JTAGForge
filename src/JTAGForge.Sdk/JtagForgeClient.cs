@@ -1,6 +1,8 @@
 using JTAGForge.Bsdl;
 using JTAGForge.CameoJtag;
 using JTAGForge.Commands;
+using JTAGForge.Devices;
+using JTAGForge.Netlist;
 using JTAGForge.Tap;
 using RailwayForge;
 
@@ -49,4 +51,29 @@ public sealed class JtagForgeClient
     /// <summary>Runs hermetic Cameo-JTAG preflight.</summary>
     public Result<CameoPreflightResult, JtagError> Preflight(string source, string fileName = "script.cameo") =>
         registry.Preflight(source, fileName);
+
+    /// <summary>Parses a board netlist and derives the pin safety fence for <paramref name="refDes"/>.</summary>
+    public Result<NetlistSafetyReport, JtagError> CheckNetlistSafety(
+        string format, string source, string refDes, IEnumerable<string>? extraForbidden = null) =>
+        registry.CheckNetlistSafety(format, source, refDes, extraForbidden);
+
+    /// <summary>Verifies SPI NOR flash copper connectivity without writing.</summary>
+    public ValueTask<Result<SpiNorCopperCommandResult, JtagError>> VerifySpiNorAsync(
+        string? faultSpecs = null, string? fstPath = null, CancellationToken cancellationToken = default) =>
+        registry.VerifySpiNorAsync(faultSpecs, fstPath, cancellationToken);
+
+    /// <summary>Verifies SPI NAND flash copper connectivity without writing.</summary>
+    public ValueTask<Result<SpiNandCopperReport, JtagError>> VerifySpiNandAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.VerifySpiNandAsync(faultSpecs, cancellationToken);
+
+    /// <summary>Verifies 8-bit parallel ONFI NAND copper connectivity without writing.</summary>
+    public ValueTask<Result<OnfiNandCopperReport, JtagError>> VerifyOnfiNandAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.VerifyOnfiNandAsync(faultSpecs, cancellationToken);
+
+    /// <summary>Scans the I2C bus for acknowledging devices and verifies idle pull-ups.</summary>
+    public ValueTask<Result<I2cScanReport, JtagError>> ScanI2cAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ScanI2cAsync(faultSpecs, cancellationToken);
 }
