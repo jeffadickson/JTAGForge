@@ -1,6 +1,11 @@
+using System.Reflection;
 using Cameo;
 using Cameo.Runtime;
-using Cameo.Runtime.Interop;
+using Cameo.Runtime.Syntax;
+using JTAGForge.Buses;
+using JTAGForge.Simulation;
+using JTAGForge.Tap;
+using LogForge.StaticLogger;
 using RailwayForge;
 
 namespace JTAGForge.CameoJtag;
@@ -10,27 +15,16 @@ namespace JTAGForge.CameoJtag;
 /// <param name="Warnings">Type-checker warnings.</param>
 public sealed record class CameoPreflightResult(IReadOnlyList<string> Values, IReadOnlyList<string> Warnings);
 
-/// <summary>The <c>jtag</c> host module visible to Cameo-JTAG scripts.</summary>
-/// <param name="policy">Pin safety policy backing <c>is_pin_allowed</c>.</param>
-public sealed class JtagHostModule(PinSafetyPolicy policy)
-{
-    /// <summary>JTAGForge version string.</summary>
-    [Expose("version")]
-    public string Version() => "0.1.0";
-
-    /// <summary>Whether the safety policy allows driving <paramref name="pin"/>.</summary>
-    [Expose("is_pin_allowed")]
-    public bool IsPinAllowed(string pin) => policy.CheckCanDrive(pin).IsOk;
-}
-
 /// <summary>
-/// Hermetic Cameo-JTAG engine: no filesystem, network or hardware access.
+/// Hermetic Cameo-JTAG execution engine: static type-checking, <c>SharpUnits</c> dimension safety,
+/// declarative <c>@board</c>/<c>@safety</c>/<c>@test</c>/<c>@req</c> annotations, virtual-PCB preflight,
+/// and pinned-probe execution with zero host filesystem or network access.
 /// <satisfies id="JF-LANG-001"/>
 /// <satisfies id="JF-LANG-002"/>
 /// </summary>
 public static class CameoJtagEngine
 {
-    /// <summary>Type-checks and runs <paramref name="source"/> hermetically.</summary>
+    /// <summary>Type-checks and runs <paramref name="source"/> hermetically with no transport attached.</summary>
     public static Result<CameoPreflightResult, JtagError> Preflight(
         string source,
         string fileName,
@@ -40,26 +34,139 @@ public static class CameoJtagEngine
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(policy);
 
+        var ctx = new CameoExecutionContext(policy, JtagCapabilities.ReadOnly, MaxSteps: maxSteps);
+        return Execute(source, fileName, ctx).Map(r => new CameoPreflightResult(r.Values, r.Warnings));
+    }
+
+    /// <summary>
+    /// Hermetically type-checks and dry-runs <paramref name="source"/> against an ephemeral in-memory
+    /// <see cref="VirtualPcbBoard"/> with optional injected <paramref name="faults"/> and optional <c>.fst</c> export.
+    /// Zero host filesystem, network, or physical hardware side effects occur.
+    /// </summary>
+    public static Result<CameoExecutionReport, JtagError> PreflightSimulated(
+        string source,
+        string fileName,
+        PinSafetyPolicy? extraPolicy = null,
+        IEnumerable<BoardFault>? faults = null,
+        string? fstOutputPath = null,
+        long maxSteps = 2_000_000,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        if (!VirtualPcbBoard.CreateCopperBench(faults).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+            return boardErr;
+
+        PinSafetyPolicy merged = extraPolicy is null
+            ? board.SafetyPolicy
+            : CameoAnnotationExtractor.MergeSafetyPolicy(board.SafetyPolicy, extraPolicy.Forbidden);
+
+        var ctx = new CameoExecutionContext(
+            SafetyPolicy: merged,
+            GrantedCapabilities: JtagCapabilities.ReadOnly | JtagCapabilities.ExtestDrive,
+            Transport: board.Transport,
+            Chain: board.Chain,
+            Catalog: [board.Model],
+            BoardName: "simulated://copper-bench",
+            IsSimulated: true,
+            FstOutputPath: fstOutputPath,
+            FstScope: "cameo_jtag",
+            MaxSteps: maxSteps,
+            CancellationToken: cancellationToken);
+
+        return Execute(source, fileName, ctx);
+    }
+
+    /// <summary>
+    /// Type-checks, extracts annotations, applies declarative <c>@safety</c> restrictions, and runs
+    /// <paramref name="source"/> inside a hermetic Cameo VM bound to <paramref name="context"/>.
+    /// </summary>
+    public static Result<CameoExecutionReport, JtagError> Execute(
+        string source,
+        string fileName,
+        CameoExecutionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(context);
+
+        using var stage = Log.Stage("cameo.execute");
         try
         {
-            using CameoEngine engine = CameoEngine.CreateHermetic(maxSteps);
-            engine.Expose("jtag", new JtagHostModule(policy));
+            using CameoEngine engine = CameoEngine.CreateHermetic(context.MaxSteps);
 
-            var diagnostics = engine.Check(source, fileName);
+            WireTraceRecorder? trace = context.Transport is not null ? new WireTraceRecorder(context.Transport) : null;
+            JtagChainSession? session = trace is not null ? new JtagChainSession(trace) : null;
+            BsrWaveformRecorder? recorder = !string.IsNullOrWhiteSpace(context.FstOutputPath)
+                ? new BsrWaveformRecorder()
+                : null;
+
+            var hostModule = new JtagHostModule(
+                context.SafetyPolicy,
+                context.GrantedCapabilities,
+                session,
+                context.Chain,
+                context.Catalog,
+                recorder,
+                context.BoardName,
+                context.CancellationToken);
+
+            engine.Expose("jtag", hostModule);
+
+            IReadOnlyList<Diagnostic> diagnostics = engine.Check(source, fileName);
             var errors = diagnostics.Where(d => !d.IsWarning).ToList();
             var warnings = diagnostics.Where(d => d.IsWarning).Select(Format).ToList();
             if (errors.Count > 0)
                 return new JtagError.Validation(fileName, string.Join("; ", errors.Select(Format)));
 
+            (Chunk? ast, _) = engine.Analyze(source, fileName);
+
+            if (!CameoAnnotationExtractor.Extract(ast, fileName)
+                .TryGetValue(out CameoScriptAnnotations? annotations, out JtagError? annErr))
+                return annErr;
+
+            foreach (string pin in annotations.ForbiddenPins)
+                hostModule.ForbidPin(pin);
+
             RunResult run = engine.TryRunString(source, fileName);
-            return run switch
+            switch (run)
             {
-                RunCompleted c => new CameoPreflightResult(c.Values.Select(v => v.ToString() ?? "").ToList(), warnings),
-                CompileFailed f => new JtagError.Validation(fileName, string.Join("; ", f.Diagnostics.Select(Format))),
-                RuntimeFailed r => new JtagError.Validation(fileName, r.Message),
-                RunAborted a => new JtagError.Cancelled($"Script aborted: {a.Reason}."),
-                RunExited e => new JtagError.Validation(fileName, $"Script called exit({e.Code})."),
-            };
+                case RunCompleted completed:
+                {
+                    FstExportSummary? waveform = null;
+                    if (recorder is { StepCount: > 0 } && !string.IsNullOrWhiteSpace(context.FstOutputPath))
+                    {
+                        if (!recorder.Export(context.FstOutputPath, context.FstScope)
+                            .TryGetValue(out waveform, out JtagError? exportErr))
+                            return exportErr;
+                    }
+
+                    IReadOnlyList<CameoTestAssertion> assertions = [.. hostModule.Assertions];
+                    return new CameoExecutionReport(
+                        completed.Values.Select(v => v.ToString() ?? "").ToList(),
+                        warnings,
+                        annotations,
+                        assertions,
+                        assertions.All(a => a.Passed),
+                        trace?.BatchCount ?? 0,
+                        waveform,
+                        context.IsSimulated);
+                }
+
+                case CompileFailed f:
+                    return new JtagError.Validation(fileName, string.Join("; ", f.Diagnostics.Select(Format)));
+                case RuntimeFailed r:
+                    return new JtagError.Validation(fileName, r.Message);
+                case RunAborted a:
+                    return new JtagError.Cancelled($"Script aborted: {a.Reason}.");
+                case RunExited e:
+                    return new JtagError.Validation(fileName, $"Script called exit({e.Code}).");
+                default:
+                    return new JtagError.Unexpected("Unknown Cameo run result.", run.GetType().Name);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return new JtagError.Cancelled($"Cameo-JTAG script '{fileName}' was cancelled.");
         }
         catch (Exception ex)
         {
@@ -67,6 +174,15 @@ public static class CameoJtagEngine
         }
     }
 
-    private static string Format(global::Cameo.Runtime.Syntax.Diagnostic d) =>
-        $"{d.File}({d.Line},{d.Col}): {d.Message}";
+    /// <summary>Returns the static <c>jtag.d.tl</c> type declaration prelude shipped with JTAGForge.</summary>
+    public static string GetTypePrelude()
+    {
+        Assembly asm = typeof(CameoJtagEngine).Assembly;
+        using Stream stream = asm.GetManifestResourceStream("jtag.d.tl")
+            ?? throw new InvalidOperationException("Embedded jtag.d.tl prelude is missing.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static string Format(Diagnostic d) => $"{d.File}({d.Line},{d.Col}): {d.Message}";
 }

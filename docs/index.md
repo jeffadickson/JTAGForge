@@ -29,6 +29,11 @@ headless `.fst` waveform export; external-chip copper verifiers (JEDEC SPI NOR +
 8-bit parallel ONFI NAND + CRC-16, I2C scanner); fault-injecting `VirtualPcbBoard`; and shared
 CLI, SDK, and MCP command wiring.
 
-All Phase 1–3 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
+Phase 4: Cameo-JTAG bus and device host bindings (`jtag.spi`, `jtag.nand8`, `jtag.i2c`,
+`jtag.scan_chain`, `jtag.sample_pins`, `jtag.check_netlist_safety`), compile-time `SharpUnits`
+dimension-checked timing (`jtag.configure_timing`), declarative `@board`/`@safety`/`@test`/`@req`
+annotations, static `jtag.d.tl` prelude, hermetic simulated preflight, and `cameo.run` across CLI/SDK/MCP.
+
+All Phase 1–4 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
 bench hardware has been exercised yet.
-See [Architecture](architecture.md), [Device Library](device-library.md), [CLI & MCP](cli-and-mcp.md), and [Requirements](requirements.md).
+See [Architecture](architecture.md), [Cameo-JTAG Guide](cameo-jtag-guide.md), [Device Library](device-library.md), [CLI & MCP](cli-and-mcp.md), and [Requirements](requirements.md).

@@ -1,0 +1,278 @@
+using Cameo.Runtime.Interop;
+using JTAGForge.Buses;
+using JTAGForge.Devices;
+using RailwayForge;
+
+namespace JTAGForge.CameoJtag;
+
+internal static class CameoInteropHelpers
+{
+    public static CameoJtagError ToCameoError(JtagError error) => new(error.Code, error.Message);
+
+    public static Result<byte[], JtagError> ToBytes(int[] values, string paramName)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var bytes = new byte[values.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (values[i] is < 0 or > 255)
+                return new JtagError.Validation(paramName, $"Byte at index {i} must be in 0..255, got {values[i]}.");
+            bytes[i] = (byte)values[i];
+        }
+
+        return bytes;
+    }
+
+    public static int[] ToInts(ReadOnlySpan<byte> bytes)
+    {
+        var result = new int[bytes.Length];
+        for (int i = 0; i < bytes.Length; i++)
+            result[i] = bytes[i];
+        return result;
+    }
+
+    public static Result<byte?, JtagError> ToOptionalByte(int value, string paramName)
+    {
+        if (value < 0)
+            return (byte?)null;
+        if (value > 255)
+            return new JtagError.Validation(paramName, $"Expected byte '{paramName}' must be -1 (any) or 0..255, got {value}.");
+        return (byte?)value;
+    }
+}
+
+/// <summary>
+/// Cameo-JTAG host binding for a boundary-scan SPI master (<see cref="ISpiBus"/>).
+/// <satisfies id="JF-LANG-001"/>
+/// <satisfies id="JF-BUS-001"/>
+/// </summary>
+public sealed class CameoSpiBus
+{
+    private readonly ISpiBus bus;
+    private readonly CancellationToken ct;
+
+    internal CameoSpiBus(ISpiBus bus, CancellationToken ct)
+    {
+        this.bus = bus;
+        this.ct = ct;
+    }
+
+    /// <summary>Executes one SPI Mode 0 transfer: sends <paramref name="txBytes"/>, reads <paramref name="rxLength"/> bytes, and releases CS#.</summary>
+    [Expose("transfer")]
+    public CameoResult<int[], CameoJtagError> Transfer(int[] txBytes, int rxLength = 0)
+    {
+        if (!CameoInteropHelpers.ToBytes(txBytes, nameof(txBytes)).TryGetValue(out byte[]? tx, out JtagError? byteErr))
+            return CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
+
+        Result<byte[], JtagError> res = bus.TransferAsync(tx, rxLength, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out byte[]? rx, out JtagError? err)
+            ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(rx))
+            : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Samples MISO with chip select released to verify board pull-up continuity.</summary>
+    [Expose("sample_idle_miso")]
+    public CameoResult<bool, CameoJtagError> SampleIdleMiso()
+    {
+        Result<bool, JtagError> res = bus.SampleMisoIdleAsync(ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out bool level, out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Ok(level)
+            : CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Runs the non-destructive JEDEC SPI NOR copper check (idle MISO, 0x9F ID, 0x05 status, 0x5A SFDP).</summary>
+    [Expose("verify_nor")]
+    public CameoResult<CameoSpiNorReport, CameoJtagError> VerifyNor(
+        int expectedMfg = -1,
+        int expectedType = -1,
+        int expectedCap = -1,
+        bool requireSfdp = true,
+        bool expectIdleMisoHigh = true)
+    {
+        if (!CameoInteropHelpers.ToOptionalByte(expectedMfg, nameof(expectedMfg)).TryGetValue(out byte? mfg, out JtagError? e1))
+            return CameoResult<CameoSpiNorReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e1));
+        if (!CameoInteropHelpers.ToOptionalByte(expectedType, nameof(expectedType)).TryGetValue(out byte? memType, out JtagError? e2))
+            return CameoResult<CameoSpiNorReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e2));
+        if (!CameoInteropHelpers.ToOptionalByte(expectedCap, nameof(expectedCap)).TryGetValue(out byte? cap, out JtagError? e3))
+            return CameoResult<CameoSpiNorReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e3));
+
+        var expectation = new SpiNorExpectation(mfg, memType, cap, requireSfdp, expectIdleMisoHigh);
+        Result<SpiNorCopperReport, JtagError> res = JedecSpiNorVerifier.VerifyAsync(bus, expectation, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out SpiNorCopperReport? r, out JtagError? err)
+            ? CameoResult<CameoSpiNorReport, CameoJtagError>.Ok(new CameoSpiNorReport(
+                r.ManufacturerId, r.MemoryType, r.CapacityCode, r.StatusRegister, r.SfdpValid, r.SfdpMagic ?? "", r.IdleMisoHigh))
+            : CameoResult<CameoSpiNorReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Runs the non-destructive SPI NAND copper check (0xFF reset, 0x9F 0x00 ID, 0x0F 0xC0 status).</summary>
+    [Expose("verify_nand")]
+    public CameoResult<CameoSpiNandReport, CameoJtagError> VerifyNand(int expectedMfg = -1, int expectedDev = -1)
+    {
+        if (!CameoInteropHelpers.ToOptionalByte(expectedMfg, nameof(expectedMfg)).TryGetValue(out byte? mfg, out JtagError? e1))
+            return CameoResult<CameoSpiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e1));
+        if (!CameoInteropHelpers.ToOptionalByte(expectedDev, nameof(expectedDev)).TryGetValue(out byte? dev, out JtagError? e2))
+            return CameoResult<CameoSpiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e2));
+
+        var expectation = new SpiNandExpectation(mfg, dev);
+        Result<SpiNandCopperReport, JtagError> res = SpiNandVerifier.VerifyAsync(bus, expectation, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out SpiNandCopperReport? r, out JtagError? err)
+            ? CameoResult<CameoSpiNandReport, CameoJtagError>.Ok(new CameoSpiNandReport(r.ManufacturerId, r.DeviceId, r.StatusFeature))
+            : CameoResult<CameoSpiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+}
+
+/// <summary>
+/// Cameo-JTAG host binding for an 8-bit asynchronous ONFI NAND bus (<see cref="INand8Bus"/>).
+/// <satisfies id="JF-LANG-001"/>
+/// <satisfies id="JF-BUS-001"/>
+/// </summary>
+public sealed class CameoNand8Bus
+{
+    private readonly INand8Bus bus;
+    private readonly CancellationToken ct;
+
+    internal CameoNand8Bus(INand8Bus bus, CancellationToken ct)
+    {
+        this.bus = bus;
+        this.ct = ct;
+    }
+
+    /// <summary>Sends a single ONFI command cycle.</summary>
+    [Expose("send_command")]
+    public CameoResult<bool, CameoJtagError> SendCommand(int cmd)
+    {
+        if (cmd is < 0 or > 255)
+            return CameoResult<bool, CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"Command must be in 0..255, got {cmd}."));
+        Result<Unit, JtagError> res = bus.SendCommandAsync((byte)cmd, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetError(out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err))
+            : CameoResult<bool, CameoJtagError>.Ok(true);
+    }
+
+    /// <summary>Sends one or more ONFI address cycles.</summary>
+    [Expose("send_address")]
+    public CameoResult<bool, CameoJtagError> SendAddress(int[] addrBytes)
+    {
+        if (!CameoInteropHelpers.ToBytes(addrBytes, nameof(addrBytes)).TryGetValue(out byte[]? addr, out JtagError? byteErr))
+            return CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
+        Result<Unit, JtagError> res = bus.SendAddressAsync(addr, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetError(out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err))
+            : CameoResult<bool, CameoJtagError>.Ok(true);
+    }
+
+    /// <summary>Reads <paramref name="count"/> bytes from the ONFI data bus.</summary>
+    [Expose("read_bytes")]
+    public CameoResult<int[], CameoJtagError> ReadBytes(int count)
+    {
+        Result<byte[], JtagError> res = bus.ReadBytesAsync(count, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out byte[]? data, out JtagError? err)
+            ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(data))
+            : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Samples the ONFI R/B# pin (true when ready / high).</summary>
+    [Expose("sample_ready_busy")]
+    public CameoResult<bool, CameoJtagError> SampleReadyBusy()
+    {
+        Result<bool, JtagError> res = bus.SampleReadyBusyAsync(ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out bool ready, out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Ok(ready)
+            : CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Runs the non-destructive ONFI NAND copper check (0xFF reset, R/B#, ONFI signature, ID, status, CRC-16).</summary>
+    [Expose("verify_onfi")]
+    public CameoResult<CameoOnfiNandReport, CameoJtagError> VerifyOnfi(
+        int expectedMfg = -1,
+        int expectedDev = -1,
+        bool requireCrc = true,
+        bool requireBusyPulse = true)
+    {
+        if (!CameoInteropHelpers.ToOptionalByte(expectedMfg, nameof(expectedMfg)).TryGetValue(out byte? mfg, out JtagError? e1))
+            return CameoResult<CameoOnfiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e1));
+        if (!CameoInteropHelpers.ToOptionalByte(expectedDev, nameof(expectedDev)).TryGetValue(out byte? dev, out JtagError? e2))
+            return CameoResult<CameoOnfiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(e2));
+
+        var expectation = new OnfiNandExpectation(mfg, dev, requireCrc, requireBusyPulse);
+        Result<OnfiNandCopperReport, JtagError> res = OnfiNand8Verifier.VerifyAsync(bus, expectation, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out OnfiNandCopperReport? r, out JtagError? err)
+            ? CameoResult<CameoOnfiNandReport, CameoJtagError>.Ok(new CameoOnfiNandReport(
+                r.OnfiSignature, r.ManufacturerId, r.DeviceId, r.StatusRegister,
+                r.ReadyBusyObservedReady, r.BusyObserved, r.ParameterPageCrcValid, r.ComputedCrc, r.ExpectedCrc))
+            : CameoResult<CameoOnfiNandReport, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+}
+
+/// <summary>
+/// Cameo-JTAG host binding for an open-drain boundary-scan I2C bus (<see cref="II2cBus"/>).
+/// <satisfies id="JF-LANG-001"/>
+/// <satisfies id="JF-BUS-001"/>
+/// </summary>
+public sealed class CameoI2cBus
+{
+    private readonly II2cBus bus;
+    private readonly CancellationToken ct;
+
+    internal CameoI2cBus(II2cBus bus, CancellationToken ct)
+    {
+        this.bus = bus;
+        this.ct = ct;
+    }
+
+    /// <summary>Samples released SCL and SDA lines; returns true when both pull up high.</summary>
+    [Expose("sample_idle")]
+    public CameoResult<bool, CameoJtagError> SampleIdle()
+    {
+        Result<I2cIdleState, JtagError> res = bus.SampleBusIdleAsync(ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out I2cIdleState? idle, out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Ok(idle.SclHigh && idle.SdaHigh)
+            : CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Probes a single 7-bit I2C address and returns true if the target acknowledges.</summary>
+    [Expose("probe")]
+    public CameoResult<bool, CameoJtagError> Probe(int address7Bit)
+    {
+        if (address7Bit is < 0 or > 0x7F)
+            return CameoResult<bool, CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"I2C 7-bit address must be in 0..127, got {address7Bit}."));
+        Result<bool, JtagError> res = bus.ProbeAddressAsync((byte)address7Bit, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out bool ack, out JtagError? err)
+            ? CameoResult<bool, CameoJtagError>.Ok(ack)
+            : CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Performs a combined I2C write followed by repeated-START read.</summary>
+    [Expose("write_read")]
+    public CameoResult<int[], CameoJtagError> WriteRead(int address7Bit, int[] writeBytes, int readCount)
+    {
+        if (address7Bit is < 0 or > 0x7F)
+            return CameoResult<int[], CameoJtagError>.Err(new CameoJtagError("VALIDATION", $"I2C 7-bit address must be in 0..127, got {address7Bit}."));
+        if (!CameoInteropHelpers.ToBytes(writeBytes, nameof(writeBytes)).TryGetValue(out byte[]? tx, out JtagError? byteErr))
+            return CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
+
+        Result<byte[], JtagError> res = bus.WriteReadAsync((byte)address7Bit, tx, readCount, ct).AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out byte[]? rx, out JtagError? err)
+            ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(rx))
+            : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Scans the standard 7-bit I2C address range (0x08..0x77), optionally requiring <paramref name="expectedAddresses"/>.</summary>
+    [Expose("scan")]
+    public CameoResult<CameoI2cScanResult, CameoJtagError> Scan(int[]? expectedAddresses = null)
+    {
+        byte[]? expected = null;
+        if (expectedAddresses is not null && expectedAddresses.Length > 0)
+        {
+            if (!CameoInteropHelpers.ToBytes(expectedAddresses, nameof(expectedAddresses)).TryGetValue(out expected, out JtagError? byteErr))
+                return CameoResult<CameoI2cScanResult, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
+        }
+
+        Result<I2cScanReport, JtagError> res = I2cBusScanner.ScanAsync(bus, I2cBusScanner.DefaultAddresses, expected, ct)
+            .AsTask().GetAwaiter().GetResult();
+        return res.TryGetValue(out I2cScanReport? r, out JtagError? err)
+            ? CameoResult<CameoI2cScanResult, CameoJtagError>.Ok(new CameoI2cScanResult(
+                CameoInteropHelpers.ToInts(r.FoundAddresses.ToArray()), r.ProbedCount, r.SclHighIdle, r.SdaHighIdle))
+            : CameoResult<CameoI2cScanResult, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+}

@@ -5,9 +5,19 @@
   <ItemGroup>
     <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
     <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
+    <ProjectReference Include="..\JTAGForge.Buses\JTAGForge.Buses.csproj" />
+    <ProjectReference Include="..\JTAGForge.Devices\JTAGForge.Devices.csproj" />
+    <ProjectReference Include="..\JTAGForge.Netlist\JTAGForge.Netlist.csproj" />
+    <ProjectReference Include="..\JTAGForge.Simulation\JTAGForge.Simulation.csproj" />
+    <ProjectReference Include="..\JTAGForge.Tap\JTAGForge.Tap.csproj" />
+    <ProjectReference Include="$(FpgaLoaderAbstractionsProject)" />
+    <ProjectReference Include="$(LogForgeStaticLoggerProject)" />
     <ProjectReference Include="$(CameoProject)" />
     <ProjectReference Include="$(CameoFstProject)" />
     <ProjectReference Include="$(RailwayForgeProject)" />
     <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Prelude\jtag.d.tl" LogicalName="jtag.d.tl" />
   </ItemGroup>
 </Project>

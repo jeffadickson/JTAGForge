@@ -1,0 +1,98 @@
+// JTAGForge Cameo-JTAG copper bring-up example (virtual PCB / copper-bench)
+// Demonstrates @board, @safety, @test annotations, SharpUnits timing config,
+// chain discovery, SPI NOR (JEDEC ID + SFDP), 8-bit ONFI NAND (CRC-16), and I2C scan.
+
+@board("copper-bench")
+@safety(forbid = "PWR_EN,M1")
+@test("copper_bringup_suite", req = "JF-LANG-001")
+let timing = jtag.configure_timing(10MHz, 3.3V, 250ms)
+jtag.assert_true("timing_valid", timing.isOk(), "configure_timing with SharpUnits")
+
+// Verify safety fence blocks forbidden pins
+jtag.assert_true("pwr_en_blocked", !jtag.is_pin_allowed("PWR_EN"), "PWR_EN must be forbidden")
+jtag.assert_true("cs_n_allowed", jtag.is_pin_allowed("CS_N"), "CS_N must be allowed")
+
+// 1. Scan chain discovery
+let chainRes = jtag.scan_chain()
+jtag.assert_true("chain_scan_ok", chainRes.isOk(), "scan_chain succeeded")
+if chainRes.isOk() {
+    let taps = chainRes.value()
+    jtag.assert_eq("tap_count", 1, #taps, "expected 1 TAP in copper-bench chain")
+}
+
+// 2. SPI NOR copper verification + raw 0x9F JEDEC ID transfer
+@test("spi_nor_copper", req = "JF-DEV-002")
+let spiRes = jtag.spi("CS_N", "SCK", "MOSI", "MISO")
+let norSummary = match spiRes {
+    Ok(bus) => {
+        let nor = bus.verify_nor(0xEF, 0x40, 0x16)
+        jtag.assert_true("spi_nor_verified", nor.isOk(), "JEDEC SPI NOR + SFDP")
+        if nor.isOk() {
+            let r = nor.value()
+            jtag.assert_eq("spi_nor_mfg", 0xEF, r.manufacturerId)
+            jtag.assert_true("spi_nor_sfdp", r.sfdpValid, r.sfdpMagic)
+        }
+        let rawId = bus.transfer({ 0x9F }, 3)
+        if rawId.isOk() {
+            let rx = rawId.value()
+            jtag.assert_bytes_eq("spi_nor_raw_id", { 0xEF, 0x40, 0x16 }, rx)
+        }
+        match nor {
+            Ok(_) => "NOR:OK",
+            Err(e) => "NOR:ERR:" .. e.code
+        }
+    },
+    Err(e) => {
+        jtag.assert_true("spi_bus_open", false, e.code .. ": " .. e.message)
+        "SPI:ERR:" .. e.code
+    }
+}
+
+// 3. Parallel 8-bit ONFI NAND copper verification (reset + R/B# + ONFI + CRC-16)
+@test("onfi_nand_copper", req = "JF-DEV-003")
+let nandRes = jtag.nand8(
+    "NAND_CE_N", "NAND_CLE", "NAND_ALE", "NAND_WE_N", "NAND_RE_N", "NAND_RB_N",
+    { "NAND_IO(0)", "NAND_IO(1)", "NAND_IO(2)", "NAND_IO(3)", "NAND_IO(4)", "NAND_IO(5)", "NAND_IO(6)", "NAND_IO(7)" }
+)
+let onfiSummary = match nandRes {
+    Ok(bus) => {
+        let onfi = bus.verify_onfi(0x2C, 0xF1)
+        jtag.assert_true("onfi_nand_verified", onfi.isOk(), "ONFI NAND + CRC-16")
+        if onfi.isOk() {
+            let r = onfi.value()
+            jtag.assert_true("onfi_crc_valid", r.parameterPageCrcValid, r.onfiSignature)
+        }
+        match onfi {
+            Ok(_) => "ONFI:OK",
+            Err(e) => "ONFI:ERR:" .. e.code
+        }
+    },
+    Err(e) => {
+        jtag.assert_true("nand8_bus_open", false, e.code .. ": " .. e.message)
+        "NAND8:ERR:" .. e.code
+    }
+}
+
+// 4. I2C bus scan (expects 0x50)
+@test("i2c_bus_scan", req = "JF-DEV-001")
+let i2cRes = jtag.i2c("I2C_SCL", "I2C_SDA")
+let i2cSummary = match i2cRes {
+    Ok(bus) => {
+        let scan = bus.scan({ 0x50 })
+        jtag.assert_true("i2c_scan_ok", scan.isOk(), "I2C scan expected 0x50")
+        if scan.isOk() {
+            let r = scan.value()
+            jtag.assert_bytes_eq("i2c_found", { 0x50 }, r.foundAddresses)
+        }
+        match scan {
+            Ok(_) => "I2C:OK",
+            Err(e) => "I2C:ERR:" .. e.code
+        }
+    },
+    Err(e) => {
+        jtag.assert_true("i2c_bus_open", false, e.code .. ": " .. e.message)
+        "I2C:ERR:" .. e.code
+    }
+}
+
+return norSummary, onfiSummary, i2cSummary

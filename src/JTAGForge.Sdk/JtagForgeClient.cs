@@ -52,6 +52,24 @@ public sealed class JtagForgeClient
     public Result<CameoPreflightResult, JtagError> Preflight(string source, string fileName = "script.cameo") =>
         registry.Preflight(source, fileName);
 
+    /// <summary>Hermetically dry-runs a Cameo-JTAG script against an ephemeral simulated virtual PCB.</summary>
+    public Result<CameoExecutionReport, JtagError> PreflightSimulated(
+        string source,
+        string fileName = "script.cameo",
+        string? faultSpecs = null,
+        string? fstPath = null,
+        CancellationToken cancellationToken = default) =>
+        registry.PreflightSimulated(source, fileName, faultSpecs, fstPath, cancellationToken);
+
+    /// <summary>Executes a Cameo-JTAG script against the startup-pinned probe (requires <see cref="JtagCapabilities.ExtestDrive"/>).</summary>
+    public Result<CameoExecutionReport, JtagError> RunCameoScript(
+        string source,
+        string fileName = "script.cameo",
+        string? faultSpecs = null,
+        string? fstPath = null,
+        CancellationToken cancellationToken = default) =>
+        registry.RunCameoScript(source, fileName, faultSpecs, fstPath, cancellationToken);
+
     /// <summary>Parses a board netlist and derives the pin safety fence for <paramref name="refDes"/>.</summary>
     public Result<NetlistSafetyReport, JtagError> CheckNetlistSafety(
         string format, string source, string refDes, IEnumerable<string>? extraForbidden = null) =>

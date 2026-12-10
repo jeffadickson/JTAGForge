@@ -43,7 +43,8 @@ public sealed class JtagCommandRegistry
             new("chain.scan", "Reset the pinned probe's chain and discover devices by IDCODE/BYPASS.", JtagCapabilities.ReadOnly),
             new("pin.sample", "Sample a device's boundary register without driving any pin.", JtagCapabilities.ReadOnly),
             new("pin.check_safety", "Check whether a pin or net may be driven.", JtagCapabilities.ReadOnly),
-            new("cameo.preflight", "Type-check and hermetically run a Cameo-JTAG script.", JtagCapabilities.ReadOnly),
+            new("cameo.preflight", "Type-check and hermetically run a Cameo-JTAG script (optionally dry-running against the virtual PCB with simulate=true).", JtagCapabilities.ReadOnly),
+            new("cameo.run", "Type-check and execute a Cameo-JTAG script against the startup-pinned probe (supports buses, safety fence, assertions, and optional .fst export).", JtagCapabilities.ExtestDrive),
             new("pin.drive_dryrun", "Authorize and safety-check a pin drive without emitting any TCK edge.", JtagCapabilities.ExtestDrive),
             new("netlist.safety_check", "Parse a board netlist (pcbforge, ipc356, or kicad) and derive the pin safety fence for a target device.", JtagCapabilities.ReadOnly),
             new("copper.verify_spi_nor", "Verify SPI NOR flash copper connectivity (idle MISO, JEDEC ID, status, SFDP) without writing.", JtagCapabilities.ExtestDrive),
@@ -112,6 +113,103 @@ public sealed class JtagCommandRegistry
     /// <summary>Runs hermetic Cameo-JTAG preflight.</summary>
     public Result<CameoPreflightResult, JtagError> Preflight(string source, string fileName) =>
         Run("cameo.preflight", () => CameoJtagEngine.Preflight(source, fileName, host.SafetyPolicy));
+
+    /// <summary>
+    /// Hermetically type-checks and dry-runs a Cameo-JTAG script against an ephemeral simulated virtual PCB
+    /// (read-only capability: zero physical hardware side effects).
+    /// <satisfies id="JF-LANG-002"/>
+    /// </summary>
+    public Result<CameoExecutionReport, JtagError> PreflightSimulated(
+        string source,
+        string fileName = "script.cameo",
+        string? faultSpecs = null,
+        string? fstPath = null,
+        CancellationToken cancellationToken = default) =>
+        Run("cameo.preflight", () =>
+        {
+            string? resolvedFst = null;
+            if (!string.IsNullOrWhiteSpace(fstPath))
+            {
+                if (!ResolveWorkspaceFile(fstPath, "fstPath", ".fst").TryGetValue(out resolvedFst, out JtagError? pathErr))
+                    return new Result<CameoExecutionReport, JtagError>(pathErr);
+            }
+
+            if (!BoardFault.ParseList(faultSpecs).TryGetValue(out IReadOnlyList<BoardFault>? faults, out JtagError? faultErr))
+                return new Result<CameoExecutionReport, JtagError>(faultErr);
+
+            return CameoJtagEngine.PreflightSimulated(
+                source, fileName, host.SafetyPolicy, faults, resolvedFst, cancellationToken: cancellationToken);
+        });
+
+    /// <summary>
+    /// Type-checks and executes a Cameo-JTAG script against the startup-pinned probe (requires <see cref="JtagCapabilities.ExtestDrive"/>).
+    /// <satisfies id="JF-LANG-001"/>
+    /// <satisfies id="JF-CMD-001"/>
+    /// <satisfies id="JF-MCP-001"/>
+    /// </summary>
+    public Result<CameoExecutionReport, JtagError> RunCameoScript(
+        string source,
+        string fileName = "script.cameo",
+        string? faultSpecs = null,
+        string? fstPath = null,
+        CancellationToken cancellationToken = default) =>
+        Run("cameo.run", () =>
+        {
+            string? resolvedFst = null;
+            if (!string.IsNullOrWhiteSpace(fstPath))
+            {
+                if (!ResolveWorkspaceFile(fstPath, "fstPath", ".fst").TryGetValue(out resolvedFst, out JtagError? pathErr))
+                    return new Result<CameoExecutionReport, JtagError>(pathErr);
+            }
+
+            if (!string.IsNullOrWhiteSpace(faultSpecs) && !host.IsSimulated)
+                return new Result<CameoExecutionReport, JtagError>(
+                    new JtagError.Validation("fault", "Fault injection is only permitted on simulated probes."));
+
+            IBatchedJtagTransport transport;
+            IReadOnlyList<ChainTap> chain;
+            IReadOnlyList<BsdlModel> catalog;
+            PinSafetyPolicy policy = host.SafetyPolicy;
+
+            if (host.CopperBenchFactory is not null)
+            {
+                if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
+                    return new Result<CameoExecutionReport, JtagError>(boardErr);
+                transport = board.Transport;
+                chain = board.Chain;
+                catalog = [board.Model];
+                policy = CameoAnnotationExtractor.MergeSafetyPolicy(policy, board.SafetyPolicy.Forbidden);
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(faultSpecs))
+                    return new Result<CameoExecutionReport, JtagError>(
+                        new JtagError.Validation("fault", $"Fault injection requires a copper-bench host; pinned probe is '{host.ProbeEndpoint}'."));
+                transport = host.TransportFactory();
+                chain = host.Chain;
+                catalog = host.Catalog;
+            }
+
+            try
+            {
+                var ctx = new CameoExecutionContext(
+                    SafetyPolicy: policy,
+                    GrantedCapabilities: host.GrantedCapabilities,
+                    Transport: transport,
+                    Chain: chain,
+                    Catalog: catalog,
+                    BoardName: host.ProbeEndpoint,
+                    IsSimulated: host.IsSimulated,
+                    FstOutputPath: resolvedFst,
+                    FstScope: "cameo_jtag",
+                    CancellationToken: cancellationToken);
+                return CameoJtagEngine.Execute(source, fileName, ctx);
+            }
+            finally
+            {
+                transport.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+        });
 
     /// <summary>Authorizes and safety-checks driving <paramref name="pin"/>; emits no TCK edge.</summary>
     public Result<Unit, JtagError> PinDriveDryRun(string pin) =>
@@ -253,9 +351,27 @@ public sealed class JtagCommandRegistry
             case "pin.drive_dryrun":
                 return TryArg(args, "pin", out string pin2, out JtagError? e2) ? ToJson(PinDriveDryRun(pin2)) : e2;
             case "cameo.preflight":
+            {
                 if (!TryArg(args, "source", out string source, out JtagError? e3)) return e3;
                 args.TryGetValue("fileName", out string? fileName);
+                if (args.TryGetValue("simulate", out string? sim) && sim.Equals("true", StringComparison.OrdinalIgnoreCase))
+                {
+                    args.TryGetValue("fault", out string? fault);
+                    args.TryGetValue("fstPath", out string? fstPath);
+                    return ToJson(PreflightSimulated(source, fileName ?? "script.cameo", fault, fstPath, cancellationToken));
+                }
+
                 return ToJson(Preflight(source, fileName ?? "script.cameo"));
+            }
+
+            case "cameo.run":
+            {
+                if (!TryArg(args, "source", out string source, out JtagError? eRun)) return eRun;
+                args.TryGetValue("fileName", out string? fileName);
+                args.TryGetValue("fault", out string? fault);
+                args.TryGetValue("fstPath", out string? fstPath);
+                return ToJson(RunCameoScript(source, fileName ?? "script.cameo", fault, fstPath, cancellationToken));
+            }
             case "bsdl.parse":
                 if (args.TryGetValue("source", out string? bsdlText) && !string.IsNullOrWhiteSpace(bsdlText))
                     return ToJson(ParseBsdlText(bsdlText));

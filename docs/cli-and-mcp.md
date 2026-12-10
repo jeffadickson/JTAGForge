@@ -2,7 +2,9 @@
 
 ```text
 jtagforge info [--json]
-jtagforge preflight <script.cameo> [--json]
+jtagforge preflight <script.cameo> [--simulate] [--inject-fault <spec>] [--fst <file>] [--json]
+jtagforge run <script.cameo> [--board copper-bench] [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
+jtagforge cameo prelude
 jtagforge bsdl parse <file.bsd> [--json]
 jtagforge chain scan [--json]
 jtagforge pin sample [--tap N] [--json]
@@ -15,7 +17,7 @@ jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-fl
 only; diagnostics go to stderr. The probe endpoint is fixed at startup, and the server is
 read-only unless `--enable-extest` or `--enable-flash-write` is passed.
 
-Tools: `system.info`, `cameo.preflight`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
+Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
 `pin.sample`, `netlist.safety_check`, `copper.verify_spi_nor`, `copper.verify_spi_nand`,
 `copper.verify_onfi_nand`, `copper.scan_i2c`.
 
@@ -36,6 +38,8 @@ Tools: `system.info`, `cameo.preflight`, `pin.check_safety`, `bsdl.parse`, `chai
 | `copper.verify_spi_nand` | ExtestDrive | Verify SPI NAND copper connectivity (reset, JEDEC ID, status). Optional `fault` on simulated probes. |
 | `copper.verify_onfi_nand` | ExtestDrive | Verify 8-bit parallel ONFI NAND copper connectivity (reset, `R/B#`, `"ONFI"`, ID, status, CRC-16). Optional `fault` on simulated probes. |
 | `copper.scan_i2c` | ExtestDrive | Verify idle `SCL`/`SDA` pull-ups and scan 7-bit I2C addresses. Optional `fault` on simulated probes. |
+| `cameo.preflight` | ReadOnly | Type-check and hermetically run a Cameo-JTAG script; pass `simulate=true` to dry-run against an ephemeral virtual PCB. |
+| `cameo.run` | ExtestDrive | Type-check and execute a Cameo-JTAG script against the startup-pinned probe with optional `.fst` export confined to workspace root. |
 
 By default `jtagforge mcp` pins `simulated://tang-primer-20k`; pass `--board copper-bench`
 to pin `simulated://copper-bench` (and `--enable-extest` to allow `copper.*` tools). The

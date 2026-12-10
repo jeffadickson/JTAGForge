@@ -16,6 +16,7 @@ internal static class McpServer
     [
         "system.info",
         "cameo.preflight",
+        "cameo.run",
         "pin.check_safety",
         "bsdl.parse",
         "chain.scan",

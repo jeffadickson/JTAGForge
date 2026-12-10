@@ -1,9 +1,13 @@
 using System.Text.Json;
 using JTAGForge;
+using JTAGForge.CameoJtag;
 using JTAGForge.Cli;
 using JTAGForge.Commands;
 
-// jtagforge info | preflight <script> | bsdl parse <file> | chain scan | pin sample [--tap N]
+// jtagforge info | preflight <script.cameo> [--simulate] [--inject-fault <spec>] [--fst <file>] [--json]
+// jtagforge run <script.cameo> [--board copper-bench] [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
+// jtagforge cameo prelude
+// jtagforge bsdl parse <file> | chain scan | pin sample [--tap N]
 // jtagforge netlist safety <format> <file> <refdes> [--json]
 // jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
 // jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]
@@ -11,7 +15,10 @@ using JTAGForge.Commands;
 string[] cliArgs = args;
 if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
 {
-    Console.Error.WriteLine("usage: jtagforge info | preflight <script.cameo> | bsdl parse <file.bsd> | chain scan | pin sample [--tap N] [--json]");
+    Console.Error.WriteLine("usage: jtagforge info | bsdl parse <file.bsd> | chain scan | pin sample [--tap N] [--json]");
+    Console.Error.WriteLine("       jtagforge preflight <script.cameo> [--simulate] [--inject-fault <spec>] [--fst <file>] [--json]");
+    Console.Error.WriteLine("       jtagforge run <script.cameo> [--board copper-bench] [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
+    Console.Error.WriteLine("       jtagforge cameo prelude");
     Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
     Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
     Console.Error.WriteLine("       jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]");
@@ -19,6 +26,7 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
 }
 
 bool json = false;
+bool simulate = false;
 JtagCapabilities granted = JtagCapabilities.ReadOnly;
 int tap = 0;
 string? board = null;
@@ -35,6 +43,7 @@ for (int i = 0; i < cliArgs.Length; i++)
             json = true;
             break;
         case "--simulate":
+            simulate = true;
             break;
         case "--enable-extest":
             granted |= JtagCapabilities.ExtestDrive;
@@ -106,7 +115,7 @@ if (board is not null)
         return 2;
     }
 }
-else if (positional[0] == "copper")
+else if (positional[0] is "copper" or "run")
 {
     host = JtagHostContext.CopperBenchSimulated(granted);
 }
@@ -128,12 +137,57 @@ switch (positional[0])
             return 2;
         }
 
-        return Print(await new JtagCommandRegistry(host).InvokeAsync("cameo.preflight", new Dictionary<string, string>
+        var cmdArgs = new Dictionary<string, string>
         {
             ["source"] = File.ReadAllText(positional[1]),
             ["fileName"] = Path.GetFileName(positional[1]),
-        }), json);
+        };
+        if (simulate)
+            cmdArgs["simulate"] = "true";
+        if (!string.IsNullOrWhiteSpace(injectFault))
+            cmdArgs["fault"] = injectFault;
+
+        JtagHostContext cliHost = host;
+        if (!string.IsNullOrWhiteSpace(fstFile))
+        {
+            string fullFst = Path.GetFullPath(fstFile);
+            cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(fullFst) ?? Directory.GetCurrentDirectory() };
+            cmdArgs["fstPath"] = fullFst;
+        }
+
+        return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("cameo.preflight", cmdArgs), json);
     }
+
+    case "run":
+    {
+        if (positional.Count < 2 || !File.Exists(positional[1]))
+        {
+            Console.Error.WriteLine("run requires an existing script path.");
+            return 2;
+        }
+
+        var cmdArgs = new Dictionary<string, string>
+        {
+            ["source"] = File.ReadAllText(positional[1]),
+            ["fileName"] = Path.GetFileName(positional[1]),
+        };
+        if (!string.IsNullOrWhiteSpace(injectFault))
+            cmdArgs["fault"] = injectFault;
+
+        JtagHostContext cliHost = host;
+        if (!string.IsNullOrWhiteSpace(fstFile))
+        {
+            string fullFst = Path.GetFullPath(fstFile);
+            cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(fullFst) ?? Directory.GetCurrentDirectory() };
+            cmdArgs["fstPath"] = fullFst;
+        }
+
+        return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("cameo.run", cmdArgs), json);
+    }
+
+    case "cameo" when positional.Count >= 2 && positional[1] == "prelude":
+        Console.Out.Write(CameoJtagEngine.GetTypePrelude());
+        return 0;
 
     case "bsdl" when positional.Count >= 3 && positional[1] == "parse":
     {
