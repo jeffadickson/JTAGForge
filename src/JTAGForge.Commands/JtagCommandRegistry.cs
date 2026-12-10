@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FpgaLoader.Abstractions.Transports;
+using JTAGForge.Atpg;
 using JTAGForge.Bsdl;
 using JTAGForge.Buses;
 using JTAGForge.CameoJtag;
@@ -51,6 +52,12 @@ public sealed class JtagCommandRegistry
             new("copper.verify_spi_nand", "Verify SPI NAND flash copper connectivity (reset, JEDEC ID, status) without writing.", JtagCapabilities.ExtestDrive),
             new("copper.verify_onfi_nand", "Verify 8-bit parallel ONFI NAND copper connectivity (reset, R/B#, ONFI signature, ID, status, CRC-16) without writing.", JtagCapabilities.ExtestDrive),
             new("copper.scan_i2c", "Scan the I2C bus for acknowledging devices and verify idle SCL/SDA pull-ups.", JtagCapabilities.ExtestDrive),
+            new("atpg.run", "Generate and execute interconnect ATPG vectors (Modified Counting, True/Complement, Walking-1/0), diagnose faults, and optionally export SVF.", JtagCapabilities.ExtestDrive),
+            new("atpg.discover_nets", "Zero-netlist safe walking-1/0 probing to discover JTAG-to-JTAG nets across the scan chain.", JtagCapabilities.ExtestDrive),
+            new("atpg.buzz", "Safely toggle one boundary-scan pin and report all correlated pins across the scan chain.", JtagCapabilities.ExtestDrive),
+            new("atpg.golden_capture", "Capture a golden board signature (read-only SAMPLE baseline, plus optional active connectivity discovery with ExtestDrive).", JtagCapabilities.ReadOnly),
+            new("atpg.golden_diff", "Compare a candidate board signature against a golden board signature.", JtagCapabilities.ReadOnly),
+            new("svf.parse", "Parse and validate SVF text (source) or a workspace-confined .svf file (path).", JtagCapabilities.ReadOnly),
         ];
     }
 
@@ -326,6 +333,140 @@ public sealed class JtagCommandRegistry
         }).ConfigureAwait(false);
 
     /// <summary>
+    /// Compiles and runs interconnect ATPG against the pinned interconnect bench, diagnoses faults, and optionally exports SVF.
+    /// <satisfies id="JF-ATPG-001"/>
+    /// <satisfies id="JF-ATPG-003"/>
+    /// </summary>
+    public async ValueTask<Result<AtpgRunCommandResult, JtagError>> RunInterconnectAtpgAsync(
+        InterconnectAlgorithm algorithm = InterconnectAlgorithm.TrueComplement,
+        string? faultSpecs = null,
+        string? svfOutputPath = null,
+        CancellationToken cancellationToken = default) =>
+        await RunAsync("atpg.run", async () =>
+        {
+            string? resolvedSvf = null;
+            if (!string.IsNullOrWhiteSpace(svfOutputPath))
+            {
+                if (!ResolveWorkspaceFile(svfOutputPath, "svfOut", ".svf").TryGetValue(out resolvedSvf, out JtagError? pathErr))
+                    return new Result<AtpgRunCommandResult, JtagError>(pathErr);
+            }
+
+            if (!CreateInterconnectBoard(faultSpecs).TryGetValue(out VirtualInterconnectBoard? board, out JtagError? boardErr))
+                return new Result<AtpgRunCommandResult, JtagError>(boardErr);
+
+            IReadOnlyDictionary<int, PinSafetyPolicy> policies = BuildPolicies(board.Chain, board.SafetyPolicy);
+            if (!InterconnectVectorGenerator.BuildPlan(board.Chain, board.Netlist, policies, algorithm)
+                .TryGetValue(out InterconnectTestPlan? plan, out JtagError? planErr))
+                return new Result<AtpgRunCommandResult, JtagError>(planErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            if (!(await InterconnectFaultDiagnoser.RunAsync(session, board.Chain, plan, policies, cancellationToken).ConfigureAwait(false))
+                .TryGetValue(out InterconnectTestReport? report, out JtagError? runErr))
+                return new Result<AtpgRunCommandResult, JtagError>(runErr);
+
+            int? exportedCommands = null;
+            if (resolvedSvf is not null)
+            {
+                if (!SvfCodec.ExportInterconnectPlan(board.Chain, plan).TryGetValue(out SvfDocument? svfDoc, out JtagError? svfErr))
+                    return new Result<AtpgRunCommandResult, JtagError>(svfErr);
+                try
+                {
+                    string? dir = Path.GetDirectoryName(resolvedSvf);
+                    if (dir is not null)
+                        Directory.CreateDirectory(dir);
+                    File.WriteAllText(resolvedSvf, SvfCodec.Export(svfDoc));
+                    exportedCommands = svfDoc.Commands.Count;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return new Result<AtpgRunCommandResult, JtagError>(new JtagError.Validation("svfOut", $"Could not write SVF file: {ex.Message}"));
+                }
+            }
+
+            return new Result<AtpgRunCommandResult, JtagError>(new AtpgRunCommandResult(report, resolvedSvf, exportedCommands));
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Discovers JTAG-to-JTAG nets in zero-netlist mode using safe walking-1/0 probing.
+    /// <satisfies id="JF-ATPG-002"/>
+    /// </summary>
+    public async ValueTask<Result<DiscoveredNetlistReport, JtagError>> DiscoverNetsAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("atpg.discover_nets", async () =>
+        {
+            if (!CreateInterconnectBoard(faultSpecs).TryGetValue(out VirtualInterconnectBoard? board, out JtagError? boardErr))
+                return new Result<DiscoveredNetlistReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            return await ZeroNetlistToolkit.DiscoverNetsAsync(session, board.Chain, BuildPolicies(board.Chain, board.SafetyPolicy), cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Safely toggles one boundary-scan pin and reports all correlated pins across the scan chain.
+    /// <satisfies id="JF-ATPG-002"/>
+    /// </summary>
+    public async ValueTask<Result<PinBuzzReport, JtagError>> BuzzPinAsync(
+        int tapIndex, string pin, int cycles = 4, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("atpg.buzz", async () =>
+        {
+            if (!CreateInterconnectBoard(faultSpecs).TryGetValue(out VirtualInterconnectBoard? board, out JtagError? boardErr))
+                return new Result<PinBuzzReport, JtagError>(boardErr);
+
+            await using var transport = board.Transport;
+            var session = new JtagChainSession(transport);
+            return await ZeroNetlistToolkit.BuzzPinAsync(session, board.Chain, tapIndex, pin, cycles, BuildPolicies(board.Chain, board.SafetyPolicy), cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>
+    /// Captures a golden board signature (read-only SAMPLE baseline, plus optional connectivity discovery requiring <see cref="JtagCapabilities.ExtestDrive"/>).
+    /// <satisfies id="JF-ATPG-002"/>
+    /// </summary>
+    public async ValueTask<Result<GoldenBoardSignature, JtagError>> CaptureGoldenSignatureAsync(
+        bool includeConnectivity = false, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("atpg.golden_capture", async () =>
+        {
+            if (includeConnectivity && (host.GrantedCapabilities & JtagCapabilities.ExtestDrive) != JtagCapabilities.ExtestDrive)
+            {
+                return new Result<GoldenBoardSignature, JtagError>(new JtagError.Unauthorized(
+                    JtagCapabilities.ExtestDrive.ToString(),
+                    "Capturing active connectivity in golden_capture requires capability ExtestDrive, which was not granted at startup."));
+            }
+
+            if (host.InterconnectBenchFactory is not null)
+            {
+                if (!CreateInterconnectBoard(faultSpecs).TryGetValue(out VirtualInterconnectBoard? board, out JtagError? boardErr))
+                    return new Result<GoldenBoardSignature, JtagError>(boardErr);
+
+                await using var transport = board.Transport;
+                var session = new JtagChainSession(transport);
+                return await ZeroNetlistToolkit.CaptureGoldenSignatureAsync(
+                    session, board.Chain, BuildPolicies(board.Chain, board.SafetyPolicy), host.ProbeEndpoint, includeConnectivity, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!string.IsNullOrWhiteSpace(faultSpecs))
+                return new Result<GoldenBoardSignature, JtagError>(new JtagError.Validation("fault", "Fault injection requires an interconnect-bench host."));
+
+            await using IBatchedJtagTransport hostTransport = host.TransportFactory();
+            var hostSession = new JtagChainSession(hostTransport);
+            return await ZeroNetlistToolkit.CaptureGoldenSignatureAsync(
+                hostSession, host.Chain, BuildPolicies(host.Chain, host.SafetyPolicy), host.ProbeEndpoint, includeConnectivity, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+    /// <summary>Compares a candidate board signature against a golden board signature.</summary>
+    public Result<GoldenDiffReport, JtagError> DiffGoldenSignatures(GoldenBoardSignature golden, GoldenBoardSignature candidate) =>
+        RunValue("atpg.golden_diff", () => ZeroNetlistToolkit.DiffGoldenSignatures(golden, candidate));
+
+    /// <summary>Parses and summarizes SVF text.</summary>
+    public Result<SvfSummary, JtagError> ParseSvfText(string svfText) =>
+        Run("svf.parse", () => SvfCodec.Parse(svfText).Map(SvfCodec.Summarize));
+
+    /// <summary>Parses and summarizes a workspace-confined <c>.svf</c> file.</summary>
+    public Result<SvfSummary, JtagError> ParseSvfFile(string path) =>
+        Run("svf.parse", () => ResolveWorkspaceFile(path, "path", ".svf").Bind(SvfCodec.ParseFile).Map(SvfCodec.Summarize));
+
+    /// <summary>
     /// Invokes a command by identifier with string arguments and returns its JSON payload.
     /// Synchronous convenience wrapper over <see cref="InvokeAsync"/>.
     /// </summary>
@@ -437,6 +578,75 @@ public sealed class JtagCommandRegistry
                 return ToJson(await ScanI2cAsync(fault, cancellationToken).ConfigureAwait(false));
             }
 
+            case "atpg.run":
+            {
+                InterconnectAlgorithm alg = InterconnectAlgorithm.TrueComplement;
+                if (args.TryGetValue("algorithm", out string? algText) && !string.IsNullOrWhiteSpace(algText))
+                {
+                    if (!TryParseAlgorithm(algText, out alg))
+                        return new JtagError.Validation("algorithm", $"Unknown algorithm '{algText}'. Use modified_counting, true_complement, walking1, or walking0.");
+                }
+
+                args.TryGetValue("fault", out string? fault);
+                args.TryGetValue("svfOut", out string? svfOut);
+                return ToJson(await RunInterconnectAtpgAsync(alg, fault, svfOut, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "atpg.discover_nets":
+            {
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await DiscoverNetsAsync(fault, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "atpg.buzz":
+            {
+                if (!TryArg(args, "pin", out string buzzPin, out JtagError? ePin)) return ePin;
+                int buzzTap = 0;
+                if (args.TryGetValue("tap", out string? tapStr) && !int.TryParse(tapStr, out buzzTap))
+                    return new JtagError.Validation("tap", $"Argument 'tap' must be an integer, got '{tapStr}'.");
+                int cycles = 4;
+                if (args.TryGetValue("cycles", out string? cycStr) && !int.TryParse(cycStr, out cycles))
+                    return new JtagError.Validation("cycles", $"Argument 'cycles' must be an integer, got '{cycStr}'.");
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await BuzzPinAsync(buzzTap, buzzPin, cycles, fault, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "atpg.golden_capture":
+            {
+                bool includeConn = args.TryGetValue("includeConnectivity", out string? inc)
+                    && inc.Equals("true", StringComparison.OrdinalIgnoreCase);
+                args.TryGetValue("fault", out string? fault);
+                return ToJson(await CaptureGoldenSignatureAsync(includeConn, fault, cancellationToken).ConfigureAwait(false));
+            }
+
+            case "atpg.golden_diff":
+            {
+                if (!TryArg(args, "golden", out string goldenJson, out JtagError? eG)) return eG;
+                if (!TryArg(args, "candidate", out string candJson, out JtagError? eC)) return eC;
+                GoldenBoardSignature? golden;
+                GoldenBoardSignature? cand;
+                try
+                {
+                    golden = JsonSerializer.Deserialize<GoldenBoardSignature>(goldenJson, JsonOptions);
+                    cand = JsonSerializer.Deserialize<GoldenBoardSignature>(candJson, JsonOptions);
+                }
+                catch (JsonException ex)
+                {
+                    return new JtagError.Validation("signature", $"Invalid golden signature JSON: {ex.Message}");
+                }
+
+                if (golden is null || cand is null)
+                    return new JtagError.Validation("signature", "Both golden and candidate signatures must be non-empty JSON.");
+                return ToJson(DiffGoldenSignatures(golden, cand));
+            }
+
+            case "svf.parse":
+            {
+                if (args.TryGetValue("source", out string? svfSource) && !string.IsNullOrWhiteSpace(svfSource))
+                    return ToJson(ParseSvfText(svfSource));
+                return TryArg(args, "path", out string svfPath, out JtagError? eSvf) ? ToJson(ParseSvfFile(svfPath)) : eSvf;
+            }
+
             default:
                 return new JtagError.Validation("command", $"Unknown command '{commandId}'.");
         }
@@ -475,6 +685,48 @@ public sealed class JtagCommandRegistry
             return new JtagError.Validation("board", $"Copper bench is not configured on probe '{host.ProbeEndpoint}'. Start with '--board copper-bench' or JtagHostContext.CopperBenchSimulated.");
 
         return BoardFault.ParseList(faultSpecs).Bind(faults => host.CopperBenchFactory(faults));
+    }
+
+    private Result<VirtualInterconnectBoard, JtagError> CreateInterconnectBoard(string? faultSpecs)
+    {
+        if (!string.IsNullOrWhiteSpace(faultSpecs) && !host.IsSimulated)
+            return new JtagError.Validation("fault", "Fault injection is only permitted on simulated probes.");
+
+        if (host.InterconnectBenchFactory is null)
+            return new JtagError.Validation("board", $"Interconnect bench is not configured on probe '{host.ProbeEndpoint}'. Start with '--board interconnect-bench' or JtagHostContext.InterconnectBenchSimulated.");
+
+        return BoardFault.ParseList(faultSpecs).Bind(faults => host.InterconnectBenchFactory(faults));
+    }
+
+    private IReadOnlyDictionary<int, PinSafetyPolicy> BuildPolicies(IReadOnlyList<ChainTap> chain, PinSafetyPolicy extra)
+    {
+        var merged = new PinSafetyPolicy(host.SafetyPolicy.Forbidden.Concat(extra.Forbidden));
+        var dict = new Dictionary<int, PinSafetyPolicy>(chain.Count);
+        for (int i = 0; i < chain.Count; i++)
+            dict[i] = merged;
+        return dict;
+    }
+
+    private static bool TryParseAlgorithm(string text, out InterconnectAlgorithm algorithm)
+    {
+        switch (text.Trim().ToLowerInvariant())
+        {
+            case "modified_counting" or "modifiedcounting":
+                algorithm = InterconnectAlgorithm.ModifiedCounting;
+                return true;
+            case "true_complement" or "truecomplement":
+                algorithm = InterconnectAlgorithm.TrueComplement;
+                return true;
+            case "walking1" or "walking_one" or "walkingone":
+                algorithm = InterconnectAlgorithm.WalkingOne;
+                return true;
+            case "walking0" or "walking_zero" or "walkingzero":
+                algorithm = InterconnectAlgorithm.WalkingZero;
+                return true;
+            default:
+                algorithm = InterconnectAlgorithm.TrueComplement;
+                return false;
+        }
     }
 
     private static BsdlSummary Summarize(BsdlModel m) => new(

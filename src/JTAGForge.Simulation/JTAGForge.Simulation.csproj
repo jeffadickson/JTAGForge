@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Bench\fpga_copper_bench.bsd" LogicalName="fpga_copper_bench.bsd" />
+    <EmbeddedResource Include="Bench\fpga_interconnect_bench.bsd" LogicalName="fpga_interconnect_bench.bsd" />
   </ItemGroup>
 </Project>

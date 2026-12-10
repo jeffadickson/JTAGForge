@@ -34,6 +34,12 @@ Phase 4: Cameo-JTAG bus and device host bindings (`jtag.spi`, `jtag.nand8`, `jta
 dimension-checked timing (`jtag.configure_timing`), declarative `@board`/`@safety`/`@test`/`@req`
 annotations, static `jtag.d.tl` prelude, hermetic simulated preflight, and `cameo.run` across CLI/SDK/MCP.
 
-All Phase 1–4 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
+Phase 5: multi-TAP simultaneous `EXTEST` / `SAMPLE` in `JtagChainSession`; interconnect ATPG
+(Modified Counting, True/Complement, Walking-1, Walking-0) with pin-exact fault diagnosis
+(stuck-at-0/1, multi-fanout opens, wired-AND/OR bridge shorts); zero-netlist `discover-nets`,
+`buzz`, and `golden-capture` / `golden-diff`; clean-room SVF parser and interconnect-plan SVF
+exporter; 2-TAP `VirtualInterconnectBoard`; and shared CLI/SDK/MCP wiring.
+
+All Phase 1–5 evidence is **simulated virtual-PCB evidence**; no physical Tang Primer 20K Dock
 bench hardware has been exercised yet.
 See [Architecture](architecture.md), [Cameo-JTAG Guide](cameo-jtag-guide.md), [Device Library](device-library.md), [CLI & MCP](cli-and-mcp.md), and [Requirements](requirements.md).

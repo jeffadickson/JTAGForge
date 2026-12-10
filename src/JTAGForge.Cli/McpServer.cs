@@ -26,6 +26,12 @@ internal static class McpServer
         "copper.verify_spi_nand",
         "copper.verify_onfi_nand",
         "copper.scan_i2c",
+        "atpg.run",
+        "atpg.discover_nets",
+        "atpg.buzz",
+        "atpg.golden_capture",
+        "atpg.golden_diff",
+        "svf.parse",
     ];
 
     public static async Task<int> RunAsync(JtagCommandRegistry registry, TextReader input, TextWriter output, TextWriter error)

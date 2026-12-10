@@ -21,17 +21,23 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
     Console.Error.WriteLine("       jtagforge cameo prelude");
     Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
     Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
-    Console.Error.WriteLine("       jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]");
+    Console.Error.WriteLine("       jtagforge atpg run|discover-nets|buzz|golden-capture|golden-diff [--algorithm <alg>] [--tap N] [--cycles N] [--svf-out <file>] [--include-connectivity] [--enable-extest] [--inject-fault <spec>] [--json]");
+    Console.Error.WriteLine("       jtagforge svf parse <file.svf> [--json]");
+    Console.Error.WriteLine("       jtagforge mcp [--board copper-bench|interconnect-bench] [--simulate] [--enable-extest] [--enable-flash-write]");
     return cliArgs.Length == 0 ? 2 : 0;
 }
 
 bool json = false;
 bool simulate = false;
+bool includeConnectivity = false;
 JtagCapabilities granted = JtagCapabilities.ReadOnly;
 int tap = 0;
+int cycles = 4;
 string? board = null;
 string? injectFault = null;
 string? fstFile = null;
+string? algorithm = null;
+string? svfOutFile = null;
 var positional = new List<string>();
 
 for (int i = 0; i < cliArgs.Length; i++)
@@ -86,6 +92,35 @@ for (int i = 0; i < cliArgs.Length; i++)
 
             fstFile = cliArgs[++i];
             break;
+        case "--algorithm":
+            if (i + 1 >= cliArgs.Length)
+            {
+                Console.Error.WriteLine("--algorithm requires modified_counting, true_complement, walking1, or walking0.");
+                return 2;
+            }
+
+            algorithm = cliArgs[++i];
+            break;
+        case "--cycles":
+            if (i + 1 >= cliArgs.Length || !int.TryParse(cliArgs[++i], out cycles))
+            {
+                Console.Error.WriteLine("--cycles requires an integer.");
+                return 2;
+            }
+
+            break;
+        case "--svf-out":
+            if (i + 1 >= cliArgs.Length)
+            {
+                Console.Error.WriteLine("--svf-out requires an output .svf file path.");
+                return 2;
+            }
+
+            svfOutFile = cliArgs[++i];
+            break;
+        case "--include-connectivity":
+            includeConnectivity = true;
+            break;
         default:
             positional.Add(arg);
             break;
@@ -105,19 +140,27 @@ if (board is not null)
     {
         host = JtagHostContext.CopperBenchSimulated(granted);
     }
+    else if (string.Equals(board, "interconnect-bench", StringComparison.OrdinalIgnoreCase))
+    {
+        host = JtagHostContext.InterconnectBenchSimulated(granted);
+    }
     else if (string.Equals(board, "tang-primer-20k", StringComparison.OrdinalIgnoreCase))
     {
         host = JtagHostContext.ReadOnlySimulated.WithGranted(granted);
     }
     else
     {
-        Console.Error.WriteLine($"unknown board '{board}'. Use 'copper-bench' or 'tang-primer-20k'.");
+        Console.Error.WriteLine($"unknown board '{board}'. Use 'copper-bench', 'interconnect-bench', or 'tang-primer-20k'.");
         return 2;
     }
 }
 else if (positional[0] is "copper" or "run")
 {
     host = JtagHostContext.CopperBenchSimulated(granted);
+}
+else if (positional[0] == "atpg")
+{
+    host = JtagHostContext.InterconnectBenchSimulated(granted);
 }
 else
 {
@@ -249,6 +292,71 @@ switch (positional[0])
         }
 
         return Print(await new JtagCommandRegistry(cliHost).InvokeAsync(commandId, cmdArgs), json);
+    }
+
+    case "atpg" when positional.Count >= 2:
+    {
+        var cmdArgs = new Dictionary<string, string>();
+        if (!string.IsNullOrWhiteSpace(injectFault))
+            cmdArgs["fault"] = injectFault;
+
+        JtagHostContext cliHost = host;
+        switch (positional[1])
+        {
+            case "run":
+                if (!string.IsNullOrWhiteSpace(algorithm))
+                    cmdArgs["algorithm"] = algorithm;
+                if (!string.IsNullOrWhiteSpace(svfOutFile))
+                {
+                    string fullSvf = Path.GetFullPath(svfOutFile);
+                    cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(fullSvf) ?? Directory.GetCurrentDirectory() };
+                    cmdArgs["svfOut"] = fullSvf;
+                }
+
+                return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("atpg.run", cmdArgs), json);
+
+            case "discover-nets":
+                return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("atpg.discover_nets", cmdArgs), json);
+
+            case "buzz":
+                if (positional.Count < 3)
+                {
+                    Console.Error.WriteLine("atpg buzz requires a pin or port name.");
+                    return 2;
+                }
+
+                cmdArgs["pin"] = positional[2];
+                cmdArgs["tap"] = tap.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                cmdArgs["cycles"] = cycles.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("atpg.buzz", cmdArgs), json);
+
+            case "golden-capture":
+                if (includeConnectivity)
+                    cmdArgs["includeConnectivity"] = "true";
+                return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("atpg.golden_capture", cmdArgs), json);
+
+            case "golden-diff":
+                if (positional.Count < 4 || !File.Exists(positional[2]) || !File.Exists(positional[3]))
+                {
+                    Console.Error.WriteLine("atpg golden-diff requires two existing signature JSON files.");
+                    return 2;
+                }
+
+                cmdArgs["golden"] = File.ReadAllText(positional[2]);
+                cmdArgs["candidate"] = File.ReadAllText(positional[3]);
+                return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("atpg.golden_diff", cmdArgs), json);
+
+            default:
+                Console.Error.WriteLine($"unknown atpg subcommand '{positional[1]}'. Use run, discover-nets, buzz, golden-capture, or golden-diff.");
+                return 2;
+        }
+    }
+
+    case "svf" when positional.Count >= 3 && positional[1] == "parse":
+    {
+        string full = Path.GetFullPath(positional[2]);
+        var cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(full) ?? Directory.GetCurrentDirectory() };
+        return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("svf.parse", new Dictionary<string, string> { ["path"] = full }), json);
     }
 
     case "mcp":

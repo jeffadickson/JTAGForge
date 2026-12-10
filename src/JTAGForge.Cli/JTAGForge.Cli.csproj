@@ -9,6 +9,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
+    <ProjectReference Include="..\JTAGForge.Atpg\JTAGForge.Atpg.csproj" />
     <ProjectReference Include="..\JTAGForge.Bsdl\JTAGForge.Bsdl.csproj" />
     <ProjectReference Include="..\JTAGForge.Cameo\JTAGForge.Cameo.csproj" />
     <ProjectReference Include="..\JTAGForge.Commands\JTAGForge.Commands.csproj" />

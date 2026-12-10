@@ -10,7 +10,13 @@ jtagforge chain scan [--json]
 jtagforge pin sample [--tap N] [--json]
 jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]
 jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
-jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]
+jtagforge atpg run [--algorithm modified_counting|true_complement|walking1|walking0] [--enable-extest] [--inject-fault <spec>] [--svf-out <file>] [--json]
+jtagforge atpg discover-nets [--enable-extest] [--inject-fault <spec>] [--json]
+jtagforge atpg buzz <pin> [--tap N] [--cycles N] [--enable-extest] [--inject-fault <spec>] [--json]
+jtagforge atpg golden-capture [--include-connectivity] [--enable-extest] [--json]
+jtagforge atpg golden-diff <golden.json> <candidate.json> [--json]
+jtagforge svf parse <file.svf> [--json]
+jtagforge mcp [--board copper-bench|interconnect-bench] [--simulate] [--enable-extest] [--enable-flash-write]
 ```
 
 `jtagforge mcp` speaks JSON-RPC 2.0 over stdio. Machine-readable output goes to stdout
@@ -19,7 +25,8 @@ read-only unless `--enable-extest` or `--enable-flash-write` is passed.
 
 Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
 `pin.sample`, `netlist.safety_check`, `copper.verify_spi_nor`, `copper.verify_spi_nand`,
-`copper.verify_onfi_nand`, `copper.scan_i2c`.
+`copper.verify_onfi_nand`, `copper.scan_i2c`, `atpg.run`, `atpg.discover_nets`, `atpg.buzz`,
+`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`.
 
 ## Phase 1 commands
 
@@ -40,6 +47,12 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 | `copper.scan_i2c` | ExtestDrive | Verify idle `SCL`/`SDA` pull-ups and scan 7-bit I2C addresses. Optional `fault` on simulated probes. |
 | `cameo.preflight` | ReadOnly | Type-check and hermetically run a Cameo-JTAG script; pass `simulate=true` to dry-run against an ephemeral virtual PCB. |
 | `cameo.run` | ExtestDrive | Type-check and execute a Cameo-JTAG script against the startup-pinned probe with optional `.fst` export confined to workspace root. |
+| `atpg.run` | ExtestDrive | Generate and execute interconnect ATPG vectors (Modified Counting, True/Complement, Walking-1/0), diagnose faults, and optionally export workspace-confined `.svf`. |
+| `atpg.discover_nets` | ExtestDrive | Zero-netlist safe walking-1/0 probing to discover JTAG-to-JTAG nets across the scan chain. |
+| `atpg.buzz` | ExtestDrive | Safely toggle one boundary-scan pin and report all correlated pins across the scan chain. |
+| `atpg.golden_capture` | ReadOnly / ExtestDrive | Capture a golden board signature (read-only `SAMPLE` baseline; active connectivity requires `ExtestDrive`). |
+| `atpg.golden_diff` | ReadOnly | Compare a candidate board signature against a golden board signature. |
+| `svf.parse` | ReadOnly | Parse and validate SVF text (`source`) or a workspace-confined `.svf` file (`path`). |
 
 By default `jtagforge mcp` pins `simulated://tang-primer-20k`; pass `--board copper-bench`
 to pin `simulated://copper-bench` (and `--enable-extest` to allow `copper.*` tools). The

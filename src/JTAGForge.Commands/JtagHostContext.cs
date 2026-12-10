@@ -1,4 +1,5 @@
 using FpgaLoader.Abstractions.Transports;
+using JTAGForge.Atpg;
 using JTAGForge.Bsdl;
 using JTAGForge.Buses;
 using JTAGForge.Devices;
@@ -22,6 +23,7 @@ public sealed record class JtagHostContext(
 {
     private static readonly Lazy<BsdlModel> BenchModel = new(BoundaryScanSimulatedTransport.LoadBenchModel);
     private static readonly Lazy<BsdlModel> CopperModel = new(VirtualPcbBoard.LoadCopperBenchModel);
+    private static readonly Lazy<BsdlModel> InterconnectModel = new(VirtualInterconnectBoard.LoadInterconnectBenchModel);
 
     /// <summary>Default read-only simulated host for the Tang Primer 20K Dock bench model.</summary>
     public static JtagHostContext ReadOnlySimulated { get; } = new(
@@ -37,6 +39,9 @@ public sealed record class JtagHostContext(
 
     /// <summary>Optional virtual copper-bench factory (only configured on simulated copper-bench hosts).</summary>
     public Func<IReadOnlyList<BoardFault>, Result<VirtualPcbBoard, JtagError>>? CopperBenchFactory { get; init; }
+
+    /// <summary>Optional virtual 2-TAP interconnect-bench factory (only configured on simulated interconnect-bench hosts).</summary>
+    public Func<IReadOnlyList<BoardFault>, Result<VirtualInterconnectBoard, JtagError>>? InterconnectBenchFactory { get; init; }
 
     /// <summary>Declared scan chain (TDO-nearest first) used for sampling and EXTEST.</summary>
     public IReadOnlyList<ChainTap> Chain { get; init; } = [new ChainTap("U1", 8, BenchModel.Value, 0x0000081Bu)];
@@ -61,6 +66,26 @@ public sealed record class JtagHostContext(
             Chain = [new ChainTap("U1", 8, CopperModel.Value, 0x0000081Bu)],
             Catalog = [CopperModel.Value],
             CopperBenchFactory = faults => VirtualPcbBoard.CreateCopperBench(faults),
+        };
+
+    /// <summary>
+    /// Creates a simulated host wired to the 2-TAP virtual interconnect bench (U1 + U2 with BUS_0..7, FAN_NET, LOOP_NET).
+    /// Defaults to read-only capabilities; pass <see cref="JtagCapabilities.ExtestDrive"/> to enable ATPG driving.
+    /// </summary>
+    public static JtagHostContext InterconnectBenchSimulated(JtagCapabilities granted = JtagCapabilities.ReadOnly) =>
+        new("simulated://interconnect-bench", granted, new PinSafetyPolicy(["PWR_EN", "M1", "VCC_3V3"]))
+        {
+            TransportFactory = () =>
+                VirtualInterconnectBoard.Create().TryGetValue(out VirtualInterconnectBoard? board, out JtagError? err)
+                    ? board.Transport
+                    : throw new InvalidOperationException($"Failed to initialize simulated interconnect bench: {err.Message}"),
+            Chain =
+            [
+                new ChainTap("U1", 8, InterconnectModel.Value, 0x1000081Bu),
+                new ChainTap("U2", 8, InterconnectModel.Value, 0x2000081Bu),
+            ],
+            Catalog = [InterconnectModel.Value],
+            InterconnectBenchFactory = faults => VirtualInterconnectBoard.Create(faults),
         };
 
     /// <summary>Returns a copy with additional capabilities granted.</summary>
@@ -110,3 +135,9 @@ public sealed record class PinSampleResult(int Tap, string Entity, IReadOnlyDict
 /// <param name="Report">SPI NOR copper verification report.</param>
 /// <param name="Waveform">Exported FST waveform summary when <c>fstPath</c> was requested, otherwise null.</param>
 public sealed record class SpiNorCopperCommandResult(SpiNorCopperReport Report, FstExportSummary? Waveform);
+
+/// <summary>Result of <c>atpg.run</c>, including optional exported SVF file metadata.</summary>
+/// <param name="Report">Interconnect ATPG execution and fault diagnosis report.</param>
+/// <param name="ExportedSvfPath">Written SVF file path when <c>svfOut</c> was requested, otherwise null.</param>
+/// <param name="ExportedSvfCommands">Number of SVF commands written when <c>svfOut</c> was requested, otherwise null.</param>
+public sealed record class AtpgRunCommandResult(InterconnectTestReport Report, string? ExportedSvfPath, int? ExportedSvfCommands);

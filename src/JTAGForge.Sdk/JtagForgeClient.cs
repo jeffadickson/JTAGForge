@@ -1,3 +1,4 @@
+using JTAGForge.Atpg;
 using JTAGForge.Bsdl;
 using JTAGForge.CameoJtag;
 using JTAGForge.Commands;
@@ -94,4 +95,37 @@ public sealed class JtagForgeClient
     public ValueTask<Result<I2cScanReport, JtagError>> ScanI2cAsync(
         string? faultSpecs = null, CancellationToken cancellationToken = default) =>
         registry.ScanI2cAsync(faultSpecs, cancellationToken);
+
+    /// <summary>Runs interconnect ATPG, diagnoses faults, and optionally exports SVF.</summary>
+    public ValueTask<Result<AtpgRunCommandResult, JtagError>> RunInterconnectAtpgAsync(
+        InterconnectAlgorithm algorithm = InterconnectAlgorithm.TrueComplement,
+        string? faultSpecs = null,
+        string? svfOutputPath = null,
+        CancellationToken cancellationToken = default) =>
+        registry.RunInterconnectAtpgAsync(algorithm, faultSpecs, svfOutputPath, cancellationToken);
+
+    /// <summary>Discovers JTAG-to-JTAG nets in zero-netlist mode.</summary>
+    public ValueTask<Result<DiscoveredNetlistReport, JtagError>> DiscoverNetsAsync(
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.DiscoverNetsAsync(faultSpecs, cancellationToken);
+
+    /// <summary>Toggles one boundary-scan pin and reports correlated pins across the chain.</summary>
+    public ValueTask<Result<PinBuzzReport, JtagError>> BuzzPinAsync(
+        int tapIndex, string pin, int cycles = 4, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.BuzzPinAsync(tapIndex, pin, cycles, faultSpecs, cancellationToken);
+
+    /// <summary>Captures a golden board signature (SAMPLE baseline, plus optional active connectivity).</summary>
+    public ValueTask<Result<GoldenBoardSignature, JtagError>> CaptureGoldenSignatureAsync(
+        bool includeConnectivity = false, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.CaptureGoldenSignatureAsync(includeConnectivity, faultSpecs, cancellationToken);
+
+    /// <summary>Compares a candidate board signature against a golden board signature.</summary>
+    public Result<GoldenDiffReport, JtagError> DiffGoldenSignatures(GoldenBoardSignature golden, GoldenBoardSignature candidate) =>
+        registry.DiffGoldenSignatures(golden, candidate);
+
+    /// <summary>Parses and validates SVF text.</summary>
+    public Result<SvfSummary, JtagError> ParseSvf(string svfText) => registry.ParseSvfText(svfText);
+
+    /// <summary>Parses and validates a workspace-confined <c>.svf</c> file.</summary>
+    public Result<SvfSummary, JtagError> ParseSvfFile(string path) => registry.ParseSvfFile(path);
 }

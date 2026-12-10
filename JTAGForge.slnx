@@ -13,6 +13,7 @@
     <Project Path="src/JTAGForge.Buses/JTAGForge.Buses.csproj" />
     <Project Path="src/JTAGForge.Devices/JTAGForge.Devices.csproj" />
     <Project Path="src/JTAGForge.Simulation/JTAGForge.Simulation.csproj" />
+    <Project Path="src/JTAGForge.Atpg/JTAGForge.Atpg.csproj" />
     <Project Path="src/JTAGForge.Commands/JTAGForge.Commands.csproj" />
     <Project Path="src/JTAGForge.Sdk/JTAGForge.Sdk.csproj" />
     <Project Path="src/JTAGForge.Cli/JTAGForge.Cli.csproj" />

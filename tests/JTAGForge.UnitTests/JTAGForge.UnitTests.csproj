@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\JTAGForge.Buses\JTAGForge.Buses.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Devices\JTAGForge.Devices.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Simulation\JTAGForge.Simulation.csproj" />
+    <ProjectReference Include="..\..\src\JTAGForge.Atpg\JTAGForge.Atpg.csproj" />
     <ProjectReference Include="$(CameoFstProject)" />
     <ProjectReference Include="..\..\src\JTAGForge.Commands\JTAGForge.Commands.csproj" />
     <ProjectReference Include="..\..\src\JTAGForge.Sdk\JTAGForge.Sdk.csproj" />
