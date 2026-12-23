@@ -1,0 +1,65 @@
+// SPI SRAM driver (23LC512, 23LC1024 and compatible).
+//
+//   let ram = create_spi_sram(jtag.chip_spi("sram").value(), 131072).value()
+
+export record SpiSram {
+    bus: CameoSpiBus
+    mem: CameoChipMemory
+
+    // Checks the wiring without changing stored data.
+    fn check() -> Result<ChipCheck, JtagErrorInfo> {
+        return self.mem.check()
+    }
+
+    fn read(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.mem.read(address, length)
+    }
+
+    // Writes, then reads back and compares. Returns the number of bytes written.
+    fn write(address: integer, data: {integer}) -> Result<integer, JtagErrorInfo> {
+        return self.mem.write(address, data)
+    }
+
+    // Tests up to 256 bytes with patterns, then puts the original contents back.
+    fn test(address: integer, length: integer) -> Result<MemoryTestSummary, JtagErrorInfo> {
+        return self.mem.test(address, length)
+    }
+
+    // The mode register: 0x00 byte, 0x40 sequential (power-up), 0x80 page (32 bytes).
+    fn read_mode() -> Result<integer, JtagErrorInfo> {
+        return self.bus.transfer({ 0x05 }, 1).map((rx) => rx[0])
+    }
+
+    // Sets "byte", "page" or "sequential". read, write and test work in any mode.
+    fn set_mode(name: string) -> Result<boolean, JtagErrorInfo> {
+        let mode = match name {
+            "byte" => 0x00,
+            "sequential" => 0x40,
+            "page" => 0x80,
+            _ => -1
+        }
+        if mode < 0 {
+            return Result.err({ code = "VALIDATION", message = "The mode must be byte, page or sequential." })
+        }
+        let sent = self.bus.transfer({ 0x01, mode })
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        let after = self.read_mode()
+        if after.isErr() {
+            return Result.err(after.issue())
+        }
+        if after.value() != mode {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "The SRAM mode register did not change." })
+        }
+        return Result.ok(true)
+    }
+}
+
+export fn create_spi_sram(bus: CameoSpiBus, sizeBytes: integer) -> Result<SpiSram, JtagErrorInfo> {
+    let opened = bus.memory("spiSram", sizeBytes)
+    if opened.isErr() {
+        return Result.err(opened.issue())
+    }
+    return Result.ok(SpiSram { bus = bus, mem = opened.value() })
+}

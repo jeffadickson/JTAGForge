@@ -99,6 +99,26 @@ public sealed class JtagForgeClient
         string? faultSpecs = null, CancellationToken cancellationToken = default) =>
         registry.ScanI2cAsync(faultSpecs, cancellationToken);
 
+    /// <summary>Checks the copper to every described chip without changing stored data or outputs (requires ExtestDrive).</summary>
+    public ValueTask<Result<CopperCheckReport, JtagError>> CheckAllChipsAsync(
+        string? chip = null, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.CheckAllChipsAsync(chip, faultSpecs, cancellationToken);
+
+    /// <summary>Reads an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM (requires ExtestDrive).</summary>
+    public ValueTask<Result<MemoryReadReport, JtagError>> ReadMemoryAsync(
+        string chip, uint address, int length, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ReadMemoryAsync(chip, address, length, faultSpecs, cancellationToken);
+
+    /// <summary>Writes and verifies an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<MemoryWriteReport, JtagError>> WriteMemoryAsync(
+        string chip, uint address, byte[] data, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.WriteMemoryAsync(chip, address, data, faultSpecs, cancellationToken);
+
+    /// <summary>Pattern-tests part of a memory, then restores its contents (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<MemoryTestReport, JtagError>> TestMemoryAsync(
+        string chip, uint address = 0, int length = 32, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.TestMemoryAsync(chip, address, length, faultSpecs, cancellationToken);
+
     /// <summary>Runs interconnect ATPG, diagnoses faults, and optionally exports SVF.</summary>
     public ValueTask<Result<AtpgRunCommandResult, JtagError>> RunInterconnectAtpgAsync(
         InterconnectAlgorithm algorithm = InterconnectAlgorithm.TrueComplement,

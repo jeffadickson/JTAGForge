@@ -256,6 +256,14 @@ public sealed record class PinSampleResult(int Tap, string Entity, IReadOnlyDict
 /// <param name="Waveform">Exported FST waveform summary when <c>fstPath</c> was requested, otherwise null.</param>
 public sealed record class SpiNorCopperCommandResult(SpiNorCopperReport Report, FstExportSummary? Waveform);
 
+/// <summary>Result of <c>copper.check_all</c>.</summary>
+/// <param name="Passed">Chips that answered correctly.</param>
+/// <param name="Failed">Chips that did not answer, or answered wrongly.</param>
+/// <param name="Inconclusive">Chips whose answer could also come from a stuck line.</param>
+/// <param name="NotTested">Chips that were only kept deselected.</param>
+/// <param name="Chips">Result per chip.</param>
+public sealed record class CopperCheckReport(int Passed, int Failed, int Inconclusive, int NotTested, IReadOnlyList<ChipIntegrityResult> Chips);
+
 /// <summary>Result of <c>atpg.run</c>, including optional exported SVF file metadata.</summary>
 /// <param name="Report">Interconnect ATPG execution and fault diagnosis report.</param>
 /// <param name="ExportedSvfPath">Written SVF file path when <c>svfOut</c> was requested, otherwise null.</param>

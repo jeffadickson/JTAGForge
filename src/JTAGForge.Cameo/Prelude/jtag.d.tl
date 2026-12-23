@@ -80,7 +80,79 @@ global record SpiNandProgramSummary
     verified: boolean
 end
 
+global record BoardChip
+    name: string
+    kind: string
+    sizeBytes: integer
+    pageBytes: integer
+    address: integer
+end
+
+global record ChipReading
+    name: string
+    hex: string
+end
+
+global record ChipCheck
+    chip: string
+    kind: string
+    outcome: string
+    detail: string
+    readings: List<ChipReading>
+end
+
+global record ChipCheckReport
+    passed: integer
+    failed: integer
+    inconclusive: integer
+    notTested: integer
+    chips: List<ChipCheck>
+end
+
+global record MemoryTestSummary
+    bytesTested: integer
+    addressLinesProven: integer
+    originalRestored: boolean
+end
+
+global record OnfiNandGeometry
+    manufacturer: string
+    model: string
+    pageBytes: integer
+    spareBytes: integer
+    pagesPerBlock: integer
+    totalBlocks: integer
+    eccBitsRequired: integer
+end
+
+global record OnfiNandProgramSummary
+    page: integer
+    column: integer
+    bytesProgrammed: integer
+    pagesProgrammed: integer
+    blocksErased: integer
+    otherPagesErased: integer
+    verified: boolean
+end
+
+global record CameoChipMemory
+    check: function(): Result<ChipCheck, JtagErrorInfo>
+    read: function(address: integer, length: integer): Result<List<integer>, JtagErrorInfo>
+    write: function(address: integer, dataBytes: List<integer> | {integer}): Result<integer, JtagErrorInfo>
+    test: function(address?: integer, length?: integer): Result<MemoryTestSummary, JtagErrorInfo>
+end
+
+global record CameoParallelBus
+    address_bits: function(): integer
+    data_bits: function(): integer
+    find_line_faults: function(): Result<List<string>, JtagErrorInfo>
+    read_words: function(addresses: List<integer> | {integer}): Result<List<integer>, JtagErrorInfo>
+    write_words: function(addresses: List<integer> | {integer}, words: List<integer> | {integer}): Result<boolean, JtagErrorInfo>
+    memory: function(kind: string): Result<CameoChipMemory, JtagErrorInfo>
+end
+
 global record CameoSpiBus
+    memory: function(kind: string, sizeBytes: integer, pageBytes?: integer): Result<CameoChipMemory, JtagErrorInfo>
     transfer: function(txBytes: List<integer> | {integer}, rxLength?: integer): Result<List<integer>, JtagErrorInfo>
     sample_idle_miso: function(): Result<boolean, JtagErrorInfo>
     verify_nor: function(expectedMfg?: integer, expectedType?: integer, expectedCap?: integer, requireSfdp?: boolean, expectIdleMisoHigh?: boolean): Result<SpiNorReport, JtagErrorInfo>
@@ -92,6 +164,12 @@ global record CameoSpiBus
 end
 
 global record CameoNand8Bus
+    write_bytes: function(dataBytes: List<integer> | {integer}): Result<boolean, JtagErrorInfo>
+    deselect: function(): Result<boolean, JtagErrorInfo>
+    geometry: function(): Result<OnfiNandGeometry, JtagErrorInfo>
+    read: function(page: integer, column: integer, length: integer, includeSpare?: boolean): Result<List<integer>, JtagErrorInfo>
+    erase: function(firstBlock: integer, count?: integer, ignoreBadBlocks?: boolean): Result<integer, JtagErrorInfo>
+    program: function(page: integer, column: integer, dataBytes: List<integer> | {integer}, eraseBlocks?: boolean, includeSpare?: boolean, ignoreBadBlocks?: boolean): Result<OnfiNandProgramSummary, JtagErrorInfo>
     send_command: function(cmd: integer): Result<boolean, JtagErrorInfo>
     send_address: function(addrBytes: List<integer> | {integer}): Result<boolean, JtagErrorInfo>
     read_bytes: function(count: integer): Result<List<integer>, JtagErrorInfo>
@@ -100,6 +178,7 @@ global record CameoNand8Bus
 end
 
 global record CameoI2cBus
+    memory: function(kind: string, address7Bit: integer, sizeBytes: integer, pageBytes?: integer): Result<CameoChipMemory, JtagErrorInfo>
     sample_idle: function(): Result<boolean, JtagErrorInfo>
     probe: function(address7Bit: integer): Result<boolean, JtagErrorInfo>
     write_read: function(address7Bit: integer, writeBytes: List<integer> | {integer}, readCount: integer): Result<List<integer>, JtagErrorInfo>
@@ -127,6 +206,14 @@ global record JtagHost
     nand8: function(ceN: string, cle: string, ale: string, weN: string, reN: string, rbN: string, ioPins: List<string> | {string}, tapIndex?: integer): Result<CameoNand8Bus, JtagErrorInfo>
     i2c: function(scl: string, sda: string, tapIndex?: integer): Result<CameoI2cBus, JtagErrorInfo>
     gpio: function(tapIndex?: integer): Result<CameoGpioBus, JtagErrorInfo>
+    parallel: function(ceN: string, oeN: string, weN: string, addressPins: List<string> | {string}, dataPins: List<string> | {string}, tapIndex?: integer): Result<CameoParallelBus, JtagErrorInfo>
+    chips: function(): List<BoardChip>
+    check_chips: function(chip?: string): Result<ChipCheckReport, JtagErrorInfo>
+    chip_spi: function(name: string): Result<CameoSpiBus, JtagErrorInfo>
+    chip_nand8: function(name?: string): Result<CameoNand8Bus, JtagErrorInfo>
+    chip_i2c: function(name?: string): Result<CameoI2cBus, JtagErrorInfo>
+    chip_parallel: function(name: string): Result<CameoParallelBus, JtagErrorInfo>
+    require_flash_write: function(): Result<boolean, JtagErrorInfo>
     assert_true: function(name: string, condition: boolean, detail?: string): boolean
     assert_eq: function(name: string, expected: integer, actual: integer, detail?: string): boolean
     assert_bytes_eq: function(name: string, expected: List<integer> | {integer}, actual: List<integer> | {integer}, detail?: string): boolean

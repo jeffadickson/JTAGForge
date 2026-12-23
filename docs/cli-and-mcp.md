@@ -11,6 +11,10 @@ jtagforge chain scan [--json]
 jtagforge pin sample [--tap N] [--json]
 jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]
 jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
+jtagforge copper all [--chip <name>] [--enable-extest] [--inject-fault <spec>] [--json]
+jtagforge memory read --chip <name> [--address <a>] --length <n> [--enable-extest] [--json]
+jtagforge memory write --chip <name> --address <a> --hex <bytes>|--file <image.bin> [--enable-extest --enable-flash-write] [--json]
+jtagforge memory test --chip <name> [--address <a>] [--length <n>] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash program-nor --address <addr> --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash program-nand --page <page> [--column <col>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash read-onfi --page <p> --length <n> [--column <c>] [--include-spare] [--out <file.bin>] [--enable-extest] [--json]
@@ -31,7 +35,7 @@ read-only unless `--enable-extest` or `--enable-flash-write` is passed.
 
 Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
 `pin.sample`, `netlist.safety_check`, `copper.verify_spi_nor`, `copper.verify_spi_nand`,
-`copper.verify_onfi_nand`, `copper.scan_i2c`, `atpg.run`, `atpg.discover_nets`, `atpg.buzz`,
+`copper.verify_onfi_nand`, `copper.scan_i2c`, `copper.check_all`, `memory.read`, `memory.write`, `memory.test`, `atpg.run`, `atpg.discover_nets`, `atpg.buzz`,
 `atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`, `flash.program_nor`, `flash.program_nand`,
 `flash.read_onfi_nand`, `flash.erase_onfi_nand`, `flash.program_onfi_nand`, `probe.scan`.
 
@@ -52,6 +56,10 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 | `copper.verify_spi_nand` | ExtestDrive | Verify SPI NAND copper connectivity (reset, JEDEC ID, status). Optional `fault` on simulated probes. |
 | `copper.verify_onfi_nand` | ExtestDrive | Verify 8-bit parallel ONFI NAND copper connectivity (reset, `R/B#`, `"ONFI"`, ID, status, CRC-16). Optional `fault` on simulated probes. |
 | `copper.scan_i2c` | ExtestDrive | Verify idle `SCL`/`SDA` pull-ups and scan 7-bit I2C addresses. Optional `fault` on simulated probes. |
+| `copper.check_all` | ExtestDrive | Check every described chip, or one (`chip`), using only reads. A faulty chip is listed in the result, not returned as an error; the CLI then exits with code 1. |
+| `memory.read` | ExtestDrive | Read `length` bytes at `address` from an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM (`chip`), up to 64 KiB. |
+| `memory.write` | ExtestDrive + FlashWrite | Write (`hexData` or workspace `path`) and verify. The wiring is checked first. |
+| `memory.test` | ExtestDrive + FlashWrite | Write and check a pattern and its complement over `length` bytes (default 32, at most 256), then restore the contents. On parallel memories this also proves every address line and write enable. |
 | `cameo.preflight` | ReadOnly | Type-check and hermetically run a Cameo-JTAG script; pass `simulate=true` to dry-run against an ephemeral virtual PCB. |
 | `cameo.run` | ExtestDrive | Type-check and execute a Cameo-JTAG script against the startup-pinned probe with optional `.fst` export confined to workspace root. |
 | `atpg.run` | ExtestDrive | Generate and execute interconnect ATPG vectors (Modified Counting, True/Complement, Walking-1/0), diagnose faults, and optionally export workspace-confined `.svf`. |
@@ -72,14 +80,18 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 1. Copy `boards/copper-bench-example.json` and replace the pins with those from your schematic. Describe only the chips
    you have. Pins may be package pins, BSDL port names or `pinAliases`. Use `hold` for pins that must stay high or low,
    such as `WP#`, `HOLD#` or the chip select of another chip on the same bus.
-2. Check the wiring, which writes nothing:
+2. Check the wiring of every chip, which writes nothing (see `docs/device-library.md` for what is read):
    ```text
-   jtagforge copper onfi-nand --probe usb://auto --bsdl <device.bsd> --board-file <board.json> --enable-extest
+   jtagforge copper all --probe usb://auto --bsdl <device.bsd> --board-file <board.json> --enable-extest
    ```
 3. Program an image and verify it. This erases every block the image touches, including pages the image does not cover:
    ```text
    jtagforge flash program-onfi --page 0 --file image.bin --probe usb://auto --bsdl <device.bsd> --board-file <board.json> --enable-extest --enable-flash-write
    ```
+
+List every chip on a shared bus, including ones you cannot test. All described chips other than the one in use are held
+deselected, so a DAC on the same clock and data lines ignores the traffic. The hold starts with the first scan, just after
+the pins are released, so a chip select still needs a pull-up to be safe throughout.
 
 Before any pin is driven, the scan chain must hold exactly the declared device, matching the BSDL IDCODE and
 `expectedIdCodeHex` (the revision nibble of the latter is ignored). The board file describes a single-device chain.

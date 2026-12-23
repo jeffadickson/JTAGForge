@@ -9,6 +9,7 @@ using JTAGForge.Commands;
 // jtagforge cameo prelude
 // jtagforge bsdl parse <file> | chain scan | pin sample [--tap N]
 // jtagforge netlist safety <format> <file> <refdes> [--json]
+// jtagforge copper all [--chip <name>] | memory read|write|test --chip <name>
 // jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
 // jtagforge mcp [--board copper-bench] [--simulate] [--enable-extest] [--enable-flash-write]
 // Machine-readable output goes to stdout; diagnostics go to stderr.
@@ -21,11 +22,15 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
     Console.Error.WriteLine("       jtagforge cameo prelude");
     Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
     Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
+    Console.Error.WriteLine("       jtagforge copper all [--chip <name>] [--enable-extest] [--inject-fault <spec>] [--json]   (reads only; exit code 1 if any chip fails)");
+    Console.Error.WriteLine("       jtagforge memory read --chip <name> [--address <a>] --length <n> [--enable-extest] [--json]");
+    Console.Error.WriteLine("       jtagforge memory write --chip <name> --address <a> --hex <bytes>|--file <image.bin> [--enable-extest --enable-flash-write] [--json]");
+    Console.Error.WriteLine("       jtagforge memory test --chip <name> [--address <a>] [--length <n>] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge flash program-nor|program-nand --address <addr>|--page <p> [--column <c>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge flash read-onfi --page <p> --length <n> [--column <c>] [--include-spare] [--out <file.bin>] [--enable-extest] [--json]");
     Console.Error.WriteLine("       jtagforge flash erase-onfi --block <b> [--count <n>] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge flash program-onfi --page <p> [--column <c>] --hex <bytes>|--file <image.bin> [--include-spare] [--no-erase] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
-    Console.Error.WriteLine("       (copper and flash use a real board with --probe <uri> --bsdl <file.bsd> --board-file <file.json>)");
+    Console.Error.WriteLine("       (copper, memory and flash use a real board with --probe <uri> --bsdl <file.bsd> --board-file <file.json>)");
     Console.Error.WriteLine("       jtagforge atpg run|discover-nets|buzz|golden-capture|golden-diff [--algorithm <alg>] [--tap N] [--cycles N] [--svf-out <file>] [--include-connectivity] [--enable-extest] [--inject-fault <spec>] [--json]");
     Console.Error.WriteLine("       jtagforge svf parse <file.svf> [--json]");
     Console.Error.WriteLine("       jtagforge mcp [--probe <uri>] [--bsdl <file.bsd>] [--board-file <file.json>] [--board copper-bench|interconnect-bench|tang-primer-20k-dock] [--simulate] [--enable-extest] [--enable-flash-write]");
@@ -57,6 +62,7 @@ string? flashBlock = null;
 string? flashCount = null;
 string? flashFile = null;
 string? flashOut = null;
+string? chipName = null;
 bool includeSpare = false;
 bool ignoreBadBlocks = false;
 var positional = new List<string>();
@@ -181,6 +187,10 @@ for (int i = 0; i < cliArgs.Length; i++)
             if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--out requires an output file path."); return 2; }
             flashOut = cliArgs[++i];
             break;
+        case "--chip":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--chip requires a chip name from the board file."); return 2; }
+            chipName = cliArgs[++i];
+            break;
         case "--include-spare":
             includeSpare = true;
             break;
@@ -256,7 +266,7 @@ else if (board is not null)
         return 2;
     }
 }
-else if (positional[0] is "copper" or "run" or "flash")
+else if (positional[0] is "copper" or "run" or "flash" or "memory")
 {
     host = JtagHostContext.CopperBenchSimulated(granted);
 }
@@ -376,11 +386,12 @@ switch (positional[0])
             "spi-nand" => "copper.verify_spi_nand",
             "onfi-nand" => "copper.verify_onfi_nand",
             "i2c-scan" => "copper.scan_i2c",
+            "all" => "copper.check_all",
             _ => null,
         };
         if (commandId is null)
         {
-            Console.Error.WriteLine($"unknown copper command '{positional[1]}'. Use spi-nor, spi-nand, onfi-nand, or i2c-scan.");
+            Console.Error.WriteLine($"unknown copper command '{positional[1]}'. Use all, spi-nor, spi-nand, onfi-nand, or i2c-scan.");
             return 2;
         }
 
@@ -396,7 +407,42 @@ switch (positional[0])
             cmdArgs["fstPath"] = fullFst;
         }
 
-        return Print(await new JtagCommandRegistry(cliHost).InvokeAsync(commandId, cmdArgs), json);
+        if (commandId == "copper.check_all" && !string.IsNullOrWhiteSpace(chipName))
+            cmdArgs["chip"] = chipName;
+        RailwayForge.Result<string, JtagError> checkedChips = await new JtagCommandRegistry(cliHost).InvokeAsync(commandId, cmdArgs);
+        int exitCode = Print(checkedChips, json);
+
+        // A faulty chip is a normal result, but scripts need to see it.
+        return exitCode == 0 && commandId == "copper.check_all" && checkedChips.TryGetValue(out string? checkJson, out _)
+            && JsonDocument.Parse(checkJson).RootElement.GetProperty("failed").GetInt32() > 0
+            ? 1
+            : exitCode;
+    }
+
+    case "memory" when positional.Count >= 2:
+    {
+        if (positional[1] is not ("read" or "write" or "test"))
+        {
+            Console.Error.WriteLine($"unknown memory subcommand '{positional[1]}'. Use read, write, or test.");
+            return 2;
+        }
+
+        var cmdArgs = new Dictionary<string, string>();
+        if (!string.IsNullOrWhiteSpace(chipName)) cmdArgs["chip"] = chipName;
+        if (!string.IsNullOrWhiteSpace(flashAddress)) cmdArgs["address"] = flashAddress;
+        if (!string.IsNullOrWhiteSpace(flashLength)) cmdArgs["length"] = flashLength;
+        if (!string.IsNullOrWhiteSpace(flashHex)) cmdArgs["hexData"] = flashHex;
+        if (!string.IsNullOrWhiteSpace(injectFault)) cmdArgs["fault"] = injectFault;
+        JtagHostContext cliHost = host;
+        if (!string.IsNullOrWhiteSpace(flashFile))
+        {
+            // The operator named this file explicitly, so its directory is the workspace for this one call.
+            string full = Path.GetFullPath(flashFile);
+            cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(full) ?? Directory.GetCurrentDirectory() };
+            cmdArgs["path"] = full;
+        }
+
+        return Print(await new JtagCommandRegistry(cliHost).InvokeAsync("memory." + positional[1], cmdArgs), json);
     }
 
     case "atpg" when positional.Count >= 2:

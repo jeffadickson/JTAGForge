@@ -1,0 +1,55 @@
+// I2C SRAM, FRAM and EEPROM driver (24xx, FM24, MB85RC, 47xx and compatible), up to 64 KiB.
+// The number of address bytes, page splitting and waiting for EEPROM writes are handled from the kind and size.
+//
+//   let rom = create_i2c_eeprom(jtag.chip_i2c("eeprom").value(), 0x50, 256, 8).value()
+
+export record I2cMemory {
+    bus: CameoI2cBus
+    mem: CameoChipMemory
+    address: integer
+
+    // True when the chip acknowledges its address.
+    fn present() -> Result<boolean, JtagErrorInfo> {
+        return self.bus.probe(self.address)
+    }
+
+    // Checks the wiring without changing stored data.
+    fn check() -> Result<ChipCheck, JtagErrorInfo> {
+        return self.mem.check()
+    }
+
+    fn read(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.mem.read(address, length)
+    }
+
+    // Writes, then reads back and compares. Returns the number of bytes written.
+    fn write(address: integer, data: {integer}) -> Result<integer, JtagErrorInfo> {
+        return self.mem.write(address, data)
+    }
+
+    // Tests up to 256 bytes with patterns, then puts the original contents back.
+    fn test(address: integer, length: integer) -> Result<MemoryTestSummary, JtagErrorInfo> {
+        return self.mem.test(address, length)
+    }
+}
+
+fn open(bus: CameoI2cBus, kind: string, address: integer, sizeBytes: integer, pageBytes: integer) -> Result<I2cMemory, JtagErrorInfo> {
+    let opened = bus.memory(kind, address, sizeBytes, pageBytes)
+    if opened.isErr() {
+        return Result.err(opened.issue())
+    }
+    return Result.ok(I2cMemory { bus = bus, mem = opened.value(), address = address })
+}
+
+export fn create_i2c_sram(bus: CameoI2cBus, address: integer, sizeBytes: integer) -> Result<I2cMemory, JtagErrorInfo> {
+    return open(bus, "i2cSram", address, sizeBytes, 8)
+}
+
+export fn create_i2c_fram(bus: CameoI2cBus, address: integer, sizeBytes: integer) -> Result<I2cMemory, JtagErrorInfo> {
+    return open(bus, "i2cFram", address, sizeBytes, 8)
+}
+
+// pageBytes is the write page from the datasheet. A smaller power of two also works, only slower.
+export fn create_i2c_eeprom(bus: CameoI2cBus, address: integer, sizeBytes: integer, pageBytes: integer) -> Result<I2cMemory, JtagErrorInfo> {
+    return open(bus, "i2cEeprom", address, sizeBytes, pageBytes)
+}

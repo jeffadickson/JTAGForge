@@ -1,0 +1,57 @@
+// Asynchronous parallel SRAM, FRAM and MRAM driver, 8 or 16 data bits. The size comes from the pins.
+// Byte addresses: on 16-bit parts addresses and lengths must be even, and D0 to D7 hold the even byte.
+//
+//   let ram = create_parallel_sram(jtag.chip_parallel("parallel").value()).value()
+
+export record ParallelMemory {
+    bus: CameoParallelBus
+    mem: CameoChipMemory
+
+    // Checks the wiring without changing stored data.
+    fn check() -> Result<ChipCheck, JtagErrorInfo> {
+        return self.mem.check()
+    }
+
+    fn read(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.mem.read(address, length)
+    }
+
+    // Writes, then reads back and compares. Returns the number of bytes written.
+    fn write(address: integer, data: {integer}) -> Result<integer, JtagErrorInfo> {
+        return self.mem.write(address, data)
+    }
+
+    // Tests up to 256 bytes with patterns, then puts the original contents back.
+    fn test(address: integer, length: integer) -> Result<MemoryTestSummary, JtagErrorInfo> {
+        return self.mem.test(address, length)
+    }
+
+    fn size_bytes() -> integer {
+        return (1 << self.bus.address_bits()) * (self.bus.data_bits() ~/ 8)
+    }
+
+    // With the chip deselected, lists stuck and shorted lines. Open lines need test.
+    fn find_line_faults() -> Result<List<string>, JtagErrorInfo> {
+        return self.bus.find_line_faults()
+    }
+}
+
+fn open(bus: CameoParallelBus, kind: string) -> Result<ParallelMemory, JtagErrorInfo> {
+    let opened = bus.memory(kind)
+    if opened.isErr() {
+        return Result.err(opened.issue())
+    }
+    return Result.ok(ParallelMemory { bus = bus, mem = opened.value() })
+}
+
+export fn create_parallel_sram(bus: CameoParallelBus) -> Result<ParallelMemory, JtagErrorInfo> {
+    return open(bus, "parallelSram")
+}
+
+export fn create_parallel_fram(bus: CameoParallelBus) -> Result<ParallelMemory, JtagErrorInfo> {
+    return open(bus, "parallelFram")
+}
+
+export fn create_parallel_mram(bus: CameoParallelBus) -> Result<ParallelMemory, JtagErrorInfo> {
+    return open(bus, "parallelMram")
+}

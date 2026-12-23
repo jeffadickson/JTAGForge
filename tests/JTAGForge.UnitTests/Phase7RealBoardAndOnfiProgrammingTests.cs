@@ -39,7 +39,7 @@ public class Phase7RealBoardAndOnfiProgrammingTests
         return WriteTemp(directory, "bench.bsd", reader.ReadToEnd());
     }
 
-    private sealed class Bench : IDisposable
+    internal sealed class Bench : IDisposable
     {
         private readonly Phase6HardwareAndTangDockTests.LoopbackXvcServer server;
 

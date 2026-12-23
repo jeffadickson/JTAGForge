@@ -7,7 +7,27 @@ namespace JTAGForge.CameoJtag;
 
 internal static class CameoInteropHelpers
 {
-    public static CameoJtagError ToCameoError(JtagError error) => new(error.Code, error.Message);
+    /// <summary>Recovery guidance is appended because it can hold the only copy of data a failed test could not restore.</summary>
+    public static CameoJtagError ToCameoError(JtagError error) =>
+        new(error.Code, error is JtagError.OutcomeUnknown unknown ? $"{error.Message} {unknown.Report.Guidance}" : error.Message);
+
+    public static CameoResult<T, CameoJtagError> Fail<T>(string code, string message) =>
+        CameoResult<T, CameoJtagError>.Err(new CameoJtagError(code, message));
+
+    /// <summary>Runs an operation to completion on the script's thread and converts its result.</summary>
+    public static CameoResult<TOut, CameoJtagError> Run<T, TOut>(ValueTask<Result<T, JtagError>> operation, Func<T, TOut> convert) =>
+        operation.AsTask().GetAwaiter().GetResult().TryGetValue(out T? value, out JtagError? error)
+            ? CameoResult<TOut, CameoJtagError>.Ok(convert(value))
+            : CameoResult<TOut, CameoJtagError>.Err(ToCameoError(error));
+
+    /// <summary>The error for a write without permission, or null when writing is allowed.</summary>
+    public static CameoJtagError? WriteDenied(JtagCapabilities granted) =>
+        (granted & JtagCapabilities.FlashWrite) == JtagCapabilities.FlashWrite
+            ? null
+            : new CameoJtagError("UNAUTHORIZED", "Changing stored data requires capability FlashWrite, which was not granted at startup.");
+
+    public static CameoChipCheckResult ToCheck(ChipIntegrityResult r) =>
+        new(r.Chip, r.Kind, r.Outcome.ToString(), r.Detail, [.. r.Readings.Select(x => new CameoChipReading(x.Name, x.Hex))]);
 
     public static Result<byte[], JtagError> ToBytes(int[] values, string paramName)
     {
@@ -71,6 +91,12 @@ public sealed class CameoSpiBus
             ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(rx))
             : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
+
+    /// <summary>Opens the memory on this bus: <c>spiSram</c>, <c>spiFram</c>, <c>spiMram</c>, <c>spiEeprom</c> or <c>spiPsram</c> (check only).</summary>
+    [Expose("memory")]
+    public CameoResult<CameoChipMemory, CameoJtagError> Memory(string kind, int sizeBytes, int pageBytes = 8) =>
+        CameoChipMemory.Open(kind, "spi", sizeBytes, pageBytes, null,
+            spec => new SpiMemory(bus, spec), (spec, c) => ChipIntegrityVerifier.VerifySpiAsync(bus, spec, c), granted, ct);
 
     /// <summary>Samples MISO with chip select released to verify board pull-up continuity.</summary>
     [Expose("sample_idle_miso")]
@@ -197,11 +223,13 @@ public sealed class CameoSpiBus
 public sealed class CameoNand8Bus
 {
     private readonly INand8Bus bus;
+    private readonly JtagCapabilities granted;
     private readonly CancellationToken ct;
 
-    internal CameoNand8Bus(INand8Bus bus, CancellationToken ct)
+    internal CameoNand8Bus(INand8Bus bus, JtagCapabilities granted, CancellationToken ct)
     {
         this.bus = bus;
+        this.granted = granted;
         this.ct = ct;
     }
 
@@ -237,6 +265,52 @@ public sealed class CameoNand8Bus
         return res.TryGetValue(out byte[]? data, out JtagError? err)
             ? CameoResult<int[], CameoJtagError>.Ok(CameoInteropHelpers.ToInts(data))
             : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
+    }
+
+    /// <summary>Writes data cycles, for example feature parameters (requires <see cref="JtagCapabilities.FlashWrite"/>).</summary>
+    [Expose("write_bytes")]
+    public CameoResult<bool, CameoJtagError> WriteBytes(int[] dataBytes)
+    {
+        if (CameoInteropHelpers.WriteDenied(granted) is { } denied)
+            return CameoResult<bool, CameoJtagError>.Err(denied);
+        return CameoInteropHelpers.ToBytes(dataBytes, nameof(dataBytes)).TryGetValue(out byte[]? bytes, out JtagError? error)
+            ? CameoInteropHelpers.Run(bus.WriteBytesAsync(bytes, ct), _ => true)
+            : CameoResult<bool, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(error));
+    }
+
+    /// <summary>Deselects the chip after a sequence of raw cycles.</summary>
+    [Expose("deselect")]
+    public CameoResult<bool, CameoJtagError> Deselect() => CameoInteropHelpers.Run(bus.DeassertCeAsync(ct), _ => true);
+
+    /// <summary>Resets the part and reads its organisation from the CRC-checked parameter page.</summary>
+    [Expose("geometry")]
+    public CameoResult<CameoOnfiNandGeometry, CameoJtagError> Geometry() =>
+        CameoInteropHelpers.Run(OnfiNand8Programmer.ReadGeometryAsync(bus, ct), g => new CameoOnfiNandGeometry(
+            g.Manufacturer, g.Model, g.PageBytes, g.SpareBytes, g.PagesPerBlock, g.TotalBlocks, g.EccBitsRequired ?? -1));
+
+    /// <summary>Reads raw bytes, continuing into following pages; no ECC is applied.</summary>
+    [Expose("read")]
+    public CameoResult<int[], CameoJtagError> Read(long page, int column, int length, bool includeSpare = false) =>
+        CameoInteropHelpers.Run(OnfiNand8Programmer.ReadAsync(bus, page, column, length, includeSpare, ct), r => CameoInteropHelpers.ToInts(r.Data));
+
+    /// <summary>Erases blocks, refusing blocks marked bad (requires <see cref="JtagCapabilities.FlashWrite"/>). Returns the number erased.</summary>
+    [Expose("erase")]
+    public CameoResult<int, CameoJtagError> Erase(long firstBlock, int count = 1, bool ignoreBadBlocks = false) =>
+        CameoInteropHelpers.WriteDenied(granted) is { } denied
+            ? CameoResult<int, CameoJtagError>.Err(denied)
+            : CameoInteropHelpers.Run(OnfiNand8Programmer.EraseBlocksAsync(bus, firstBlock, count, ignoreBadBlocks, ct), r => r.BlocksErased);
+
+    /// <summary>Erases the touched blocks (optional), programs and verifies raw bytes (requires <see cref="JtagCapabilities.FlashWrite"/>).</summary>
+    [Expose("program")]
+    public CameoResult<CameoOnfiNandProgramSummary, CameoJtagError> Program(
+        long page, int column, int[] dataBytes, bool eraseBlocks = true, bool includeSpare = false, bool ignoreBadBlocks = false)
+    {
+        if (CameoInteropHelpers.WriteDenied(granted) is { } denied)
+            return CameoResult<CameoOnfiNandProgramSummary, CameoJtagError>.Err(denied);
+        return CameoInteropHelpers.ToBytes(dataBytes, nameof(dataBytes)).TryGetValue(out byte[]? bytes, out JtagError? error)
+            ? CameoInteropHelpers.Run(OnfiNand8Programmer.ProgramAndVerifyAsync(bus, page, column, bytes, includeSpare, eraseBlocks, ignoreBadBlocks, ct),
+                r => new CameoOnfiNandProgramSummary(r.Page, r.Column, r.BytesProgrammed, r.PagesProgrammed, r.BlocksErased, r.OtherPagesErased, r.Verified))
+            : CameoResult<CameoOnfiNandProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(error));
     }
 
     /// <summary>Samples the ONFI R/B# pin (true when ready / high).</summary>
@@ -280,12 +354,25 @@ public sealed class CameoNand8Bus
 public sealed class CameoI2cBus
 {
     private readonly II2cBus bus;
+    private readonly JtagCapabilities granted;
     private readonly CancellationToken ct;
 
-    internal CameoI2cBus(II2cBus bus, CancellationToken ct)
+    internal CameoI2cBus(II2cBus bus, JtagCapabilities granted, CancellationToken ct)
     {
         this.bus = bus;
+        this.granted = granted;
         this.ct = ct;
+    }
+
+    /// <summary>Opens the memory at <paramref name="address7Bit"/>: <c>i2cSram</c>, <c>i2cFram</c> or <c>i2cEeprom</c>.</summary>
+    [Expose("memory")]
+    public CameoResult<CameoChipMemory, CameoJtagError> Memory(string kind, int address7Bit, int sizeBytes, int pageBytes = 8)
+    {
+        if (address7Bit is < 0 or > 0x7F)
+            return CameoInteropHelpers.Fail<CameoChipMemory>("VALIDATION", $"I2C 7-bit address must be in 0..127, got {address7Bit}.");
+        byte address = (byte)address7Bit;
+        return CameoChipMemory.Open(kind, "i2c", sizeBytes, pageBytes, address,
+            spec => new I2cMemory(bus, address, spec), (spec, c) => ChipIntegrityVerifier.VerifyI2cAsync(bus, address, spec, c), granted, ct);
     }
 
     /// <summary>Samples released SCL and SDA lines; returns true when both pull up high.</summary>

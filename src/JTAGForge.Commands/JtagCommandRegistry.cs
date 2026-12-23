@@ -52,6 +52,10 @@ public sealed class JtagCommandRegistry
             new("copper.verify_spi_nand", "Verify SPI NAND flash copper connectivity (reset, JEDEC ID, status) without writing.", JtagCapabilities.ExtestDrive),
             new("copper.verify_onfi_nand", "Verify 8-bit parallel ONFI NAND copper connectivity (reset, R/B#, ONFI signature, ID, status, CRC-16) without writing.", JtagCapabilities.ExtestDrive),
             new("copper.scan_i2c", "Scan the I2C bus for acknowledging devices and verify idle SCL/SDA pull-ups.", JtagCapabilities.ExtestDrive),
+            new("copper.check_all", "Check the copper to every described chip (or one: chip) using only IDs, status registers and other reads that change no data or outputs.", JtagCapabilities.ExtestDrive),
+            new("memory.read", "Read bytes (chip, address, length) from an SRAM, FRAM, MRAM or EEPROM.", JtagCapabilities.ExtestDrive),
+            new("memory.write", "Write and verify bytes (chip, address, hexData or workspace path) in an SRAM, FRAM, MRAM or EEPROM (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
+            new("memory.test", "Write and check a pattern and its complement (chip, address, length) in an SRAM, FRAM, MRAM or EEPROM, then restore the contents (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
             new("atpg.run", "Generate and execute interconnect ATPG vectors (Modified Counting, True/Complement, Walking-1/0), diagnose faults, and optionally export SVF.", JtagCapabilities.ExtestDrive),
             new("atpg.discover_nets", "Zero-netlist safe walking-1/0 probing to discover JTAG-to-JTAG nets across the scan chain.", JtagCapabilities.ExtestDrive),
             new("atpg.buzz", "Safely toggle one boundary-scan pin and report all correlated pins across the scan chain.", JtagCapabilities.ExtestDrive),
@@ -162,7 +166,9 @@ public sealed class JtagCommandRegistry
 
             return CameoJtagEngine.PreflightSimulated(
                 source, fileName, host.SafetyPolicy, faults, resolvedFst, cancellationToken: cancellationToken,
-                modulePaths: [host.WorkspaceRoot]);
+                allowFlashWrite: (host.GrantedCapabilities & JtagCapabilities.FlashWrite) == JtagCapabilities.FlashWrite,
+                modulePaths: [host.WorkspaceRoot],
+                describeBoard: b => DescribeForScripts(CopperDeviceMap.FromVirtualBoard(b), b.Chain, b.TapIndex, confirm: false));
         });
 
     /// <summary>
@@ -194,6 +200,7 @@ public sealed class JtagCommandRegistry
             IReadOnlyList<ChainTap> chain;
             IReadOnlyList<BsdlModel> catalog;
             PinSafetyPolicy policy = host.SafetyPolicy;
+            CameoBoard? describedBoard;
 
             if (host.CopperBenchFactory is not null)
             {
@@ -203,6 +210,7 @@ public sealed class JtagCommandRegistry
                 chain = board.Chain;
                 catalog = [board.Model];
                 policy = CameoAnnotationExtractor.MergeSafetyPolicy(policy, board.SafetyPolicy.Forbidden);
+                describedBoard = DescribeForScripts(CopperDeviceMap.FromVirtualBoard(board), chain, board.TapIndex, confirm: false);
             }
             else
             {
@@ -215,6 +223,7 @@ public sealed class JtagCommandRegistry
                 transport = opened;
                 chain = host.Chain;
                 catalog = host.Catalog;
+                describedBoard = host.Devices is { } devices ? DescribeForScripts(devices, chain, 0, confirm: true) : null;
             }
 
             try
@@ -231,7 +240,8 @@ public sealed class JtagCommandRegistry
                     FstScope: "cameo_jtag",
                     CancellationToken: cancellationToken,
                     ModulePaths: [host.WorkspaceRoot],
-                    PinAliases: host.PinAliases);
+                    PinAliases: host.PinAliases,
+                    Board: describedBoard);
                 return CameoJtagEngine.Execute(source, fileName, ctx);
             }
             finally
@@ -316,9 +326,134 @@ public sealed class JtagCommandRegistry
     public async ValueTask<Result<I2cScanReport, JtagError>> ScanI2cAsync(
         string? faultSpecs = null, CancellationToken cancellationToken = default) =>
         await RunAsync("copper.scan_i2c", () => WithDeviceAsync("i2c", m => m.I2c, faultSpecs, async (link, chip) =>
-            BsdlI2cBus.Create(link.Session, link.Chain, link.TapIndex, chip.Pins, host.SafetyPolicy).TryGetValue(out BsdlI2cBus? bus, out JtagError? busErr)
+            BsdlI2cBus.Create(link.Session, link.Chain, link.TapIndex, chip.Pins, host.SafetyPolicy, chip.Holds).TryGetValue(out BsdlI2cBus? bus, out JtagError? busErr)
                 ? await I2cBusScanner.ScanAsync(bus, I2cBusScanner.DefaultAddresses, chip.Expectation, cancellationToken).ConfigureAwait(false)
                 : busErr, cancellationToken)).ConfigureAwait(false);
+
+    /// <summary>
+    /// Checks every described chip (or only <paramref name="chip"/>) without changing stored data or outputs. A faulty chip is
+    /// reported in the result and the rest are still checked; only a probe or configuration problem is an error.
+    /// <satisfies id="JF-DEV-005"/>
+    /// </summary>
+    public async ValueTask<Result<CopperCheckReport, JtagError>> CheckAllChipsAsync(
+        string? chip = null, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("copper.check_all", () => WithDeviceAsync("chips", m => m, faultSpecs, async (link, map) =>
+            (await CheckChipsAsync(link, map, chip, cancellationToken).ConfigureAwait(false)).Map(results =>
+            {
+                int Count(ChipCheckOutcome outcome) => results.Count(r => r.Outcome == outcome);
+                return new CopperCheckReport(
+                    Count(ChipCheckOutcome.Pass), Count(ChipCheckOutcome.Fail), Count(ChipCheckOutcome.Inconclusive), Count(ChipCheckOutcome.NotTested), results);
+            }), cancellationToken)).ConfigureAwait(false);
+
+    /// <summary>
+    /// Makes the described chips available to a script, with the script's own fence applied to every check.
+    /// <satisfies id="JF-LANG-003"/>
+    /// </summary>
+    private CameoBoard DescribeForScripts(CopperDeviceMap map, IReadOnlyList<ChainTap> chain, int tapIndex, bool confirm)
+    {
+        var chips = new List<CameoBoardChip>();
+        if (map.SpiNor is { } nor)
+            chips.Add(new("spiNor", "spiNor", nor.Pins.ChipSelectN, nor.Holds, Spi: nor.Pins));
+        if (map.SpiNand is { } nand)
+            chips.Add(new("spiNand", "spiNand", nand.Pins.ChipSelectN, nand.Holds, Spi: nand.Pins));
+        if (map.OnfiNand is { } onfi)
+            chips.Add(new("onfiNand", "onfiNand", onfi.Pins.CeN, onfi.Holds, Nand: onfi.Pins));
+        if (map.I2c is { } i2c)
+            chips.Add(new("i2c", "i2c", null, i2c.Holds, I2c: i2c.Pins));
+        chips.AddRange(map.Chips.Select(c => new CameoBoardChip(
+            c.Spec.Name, JsonNamingPolicy.CamelCase.ConvertName(c.Spec.Kind.ToString()), c.Select, c.Holds, c.Spec.SizeBytes, c.Spec.PageBytes, c.Address,
+            Spi: c.Pins, I2c: c.Address is null ? null : map.I2c?.Pins, Parallel: c.Parallel)));
+        return new CameoBoard(chips, tapIndex,
+            (session, policy, chip, ct) => CheckChipsAsync(new DeviceLink(session, chain, tapIndex, policy), map, chip, ct),
+            confirm ? ConfirmChainAsync : null);
+    }
+
+    private async ValueTask<Result<IReadOnlyList<ChipIntegrityResult>, JtagError>> CheckChipsAsync(
+        DeviceLink link, CopperDeviceMap map, string? chip, CancellationToken cancellationToken)
+    {
+        var checks = new List<(string Name, Func<ValueTask<Result<ChipIntegrityResult, JtagError>>> Run)>();
+        if (map.SpiNor is { } nor)
+        {
+            checks.Add(("spiNor", async () => ToResult("spiNor", OpenSpi(link, nor.Pins, nor.Holds).TryGetValue(out BsdlSpiBus? bus, out JtagError? e)
+                ? await JedecSpiNorVerifier.VerifyAsync(bus, nor.Expectation, cancellationToken).ConfigureAwait(false) : e,
+                r => [new("ID", $"{r.ManufacturerId:X2}{r.MemoryType:X2}{r.CapacityCode:X2}"), new("status", $"{r.StatusRegister:X2}")])));
+        }
+
+        if (map.SpiNand is { } nand)
+        {
+            checks.Add(("spiNand", async () => ToResult("spiNand", OpenSpi(link, nand.Pins, nand.Holds).TryGetValue(out BsdlSpiBus? bus, out JtagError? e)
+                ? await SpiNandVerifier.VerifyAsync(bus, nand.Expectation, cancellationToken).ConfigureAwait(false) : e,
+                r => [new("ID", $"{r.ManufacturerId:X2}{r.DeviceId:X2}"), new("status", $"{r.StatusFeature:X2}")])));
+        }
+
+        if (map.OnfiNand is { } onfi)
+        {
+            checks.Add(("onfiNand", async () => ToResult("onfiNand", OpenNand(link, onfi.Pins, onfi.Holds).TryGetValue(out BsdlNand8Bus? bus, out JtagError? e)
+                ? await OnfiNand8Verifier.VerifyAsync(bus, onfi.Expectation, cancellationToken).ConfigureAwait(false) : e, _ => [])));
+        }
+
+        if (map.I2c is { } i2c)
+        {
+            checks.Add(("i2c", async () => ToResult("i2c", OpenI2c(link, i2c.Pins, i2c.Holds).TryGetValue(out BsdlI2cBus? bus, out JtagError? e)
+                ? await I2cBusScanner.ScanAsync(bus, I2cBusScanner.DefaultAddresses, i2c.Expectation, cancellationToken).ConfigureAwait(false) : e,
+                r => [new("acknowledging addresses", string.Join(' ', r.FoundAddresses.Select(a => $"{a:X2}")))])));
+        }
+
+        foreach (ChipWiring c in map.Chips)
+            checks.Add((c.Spec.Name, () => CheckChipAsync(link, map, c, cancellationToken)));
+
+        if (!string.IsNullOrWhiteSpace(chip))
+        {
+            string names = string.Join(", ", checks.Select(c => c.Name));
+            checks.RemoveAll(c => !string.Equals(c.Name, chip.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (checks.Count == 0)
+                return new JtagError.Validation("chip", $"No chip is named '{chip}'. Described chips: {names}.");
+        }
+
+        if (checks.Count == 0)
+            return new JtagError.Validation("board", "The board file's devices section describes no chips.");
+
+        var results = new List<ChipIntegrityResult>();
+        foreach ((_, Func<ValueTask<Result<ChipIntegrityResult, JtagError>>> run) in checks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!(await run().ConfigureAwait(false)).TryGetValue(out ChipIntegrityResult? result, out JtagError? error))
+                return error;
+            results.Add(result);
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Reads an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM.
+    /// <satisfies id="JF-DEV-005"/>
+    /// </summary>
+    public async ValueTask<Result<MemoryReadReport, JtagError>> ReadMemoryAsync(
+        string chip, uint address, int length, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("memory.read", () => MemoryAsync(chip, faultSpecs, async memory =>
+            (await memory.ReadAsync(address, length, cancellationToken).ConfigureAwait(false))
+                .Map(data => new MemoryReadReport(chip.Trim(), address, Convert.ToHexString(data))), cancellationToken)).ConfigureAwait(false);
+
+    /// <summary>
+    /// Writes and verifies an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM.
+    /// Requires both <see cref="JtagCapabilities.ExtestDrive"/> and <see cref="JtagCapabilities.FlashWrite"/>.
+    /// <satisfies id="JF-DEV-005"/>
+    /// </summary>
+    public async ValueTask<Result<MemoryWriteReport, JtagError>> WriteMemoryAsync(
+        string chip, uint address, byte[] data, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("memory.write", () => MemoryAsync(chip, faultSpecs, memory =>
+            memory.WriteAndVerifyAsync(address, data, cancellationToken), cancellationToken)).ConfigureAwait(false);
+
+    /// <summary>
+    /// Tests part of an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM by writing patterns, then restores its contents.
+    /// Requires both <see cref="JtagCapabilities.ExtestDrive"/> and <see cref="JtagCapabilities.FlashWrite"/>.
+    /// <satisfies id="JF-DEV-005"/>
+    /// </summary>
+    public async ValueTask<Result<MemoryTestReport, JtagError>> TestMemoryAsync(
+        string chip, uint address = 0, int length = 32, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        await RunAsync("memory.test", () => MemoryAsync(chip, faultSpecs, memory =>
+            memory.TestAsync(address, length, cancellationToken), cancellationToken)).ConfigureAwait(false);
 
     /// <summary>
     /// Compiles and runs interconnect ATPG against the pinned interconnect bench, diagnoses faults, and optionally exports SVF.
@@ -622,6 +757,35 @@ public sealed class JtagCommandRegistry
                 return ToJson(await ScanI2cAsync(fault, cancellationToken).ConfigureAwait(false));
             }
 
+            case "copper.check_all":
+                return ToJson(await CheckAllChipsAsync(args.GetValueOrDefault("chip"), args.GetValueOrDefault("fault"), cancellationToken).ConfigureAwait(false));
+
+            case "memory.read":
+            {
+                if (!TryArg(args, "chip", out string chip, out JtagError? eChip)) return eChip;
+                if (!TryNumber(args, "address", 0, out uint address, out JtagError? eAddr)) return eAddr;
+                if (!TryNumber(args, "length", null, out uint length, out JtagError? eLen)) return eLen;
+                return ToJson(await ReadMemoryAsync(chip, address, (int)length, args.GetValueOrDefault("fault"), cancellationToken).ConfigureAwait(false));
+            }
+
+            case "memory.write":
+            {
+                if (!TryArg(args, "chip", out string chip, out JtagError? eChip)) return eChip;
+                if (!TryNumber(args, "address", null, out uint address, out JtagError? eAddr)) return eAddr;
+                Authorized(commandId, out JtagError? denied); // Before reading any file on the caller's behalf.
+                if (denied is not null) return denied;
+                if (!ReadPayload(args).TryGetValue(out byte[]? payload, out JtagError? payloadErr)) return payloadErr;
+                return ToJson(await WriteMemoryAsync(chip, address, payload, args.GetValueOrDefault("fault"), cancellationToken).ConfigureAwait(false));
+            }
+
+            case "memory.test":
+            {
+                if (!TryArg(args, "chip", out string chip, out JtagError? eChip)) return eChip;
+                if (!TryNumber(args, "address", 0, out uint address, out JtagError? eAddr)) return eAddr;
+                if (!TryNumber(args, "length", 32, out uint length, out JtagError? eLen)) return eLen;
+                return ToJson(await TestMemoryAsync(chip, address, (int)length, args.GetValueOrDefault("fault"), cancellationToken).ConfigureAwait(false));
+            }
+
             case "atpg.run":
             {
                 InterconnectAlgorithm alg = InterconnectAlgorithm.TrueComplement;
@@ -792,14 +956,84 @@ public sealed class JtagCommandRegistry
             : ValueTask.FromResult(new Result<IBatchedJtagTransport, JtagError>(host.TransportFactory()));
 
     /// <summary>An open connection to the scanned device that external chips hang off.</summary>
-    private sealed record class DeviceLink(JtagChainSession Session, IReadOnlyList<ChainTap> Chain, int TapIndex);
+    private sealed record class DeviceLink(JtagChainSession Session, IReadOnlyList<ChainTap> Chain, int TapIndex, PinSafetyPolicy Policy);
 
     private Result<BsdlSpiBus, JtagError> OpenSpi(
         DeviceLink link, SpiPinMap pins, IReadOnlyDictionary<string, bool> holds, BsrWaveformRecorder? recorder = null) =>
-        BsdlSpiBus.Create(link.Session, link.Chain, link.TapIndex, pins, host.SafetyPolicy, recorder, holds);
+        BsdlSpiBus.Create(link.Session, link.Chain, link.TapIndex, pins, link.Policy, recorder, holds);
 
     private Result<BsdlNand8Bus, JtagError> OpenNand(DeviceLink link, Nand8PinMap pins, IReadOnlyDictionary<string, bool> holds) =>
-        BsdlNand8Bus.Create(link.Session, link.Chain, link.TapIndex, pins, host.SafetyPolicy, holds);
+        BsdlNand8Bus.Create(link.Session, link.Chain, link.TapIndex, pins, link.Policy, holds);
+
+    private Result<BsdlI2cBus, JtagError> OpenI2c(DeviceLink link, I2cPinMap pins, IReadOnlyDictionary<string, bool> holds) =>
+        BsdlI2cBus.Create(link.Session, link.Chain, link.TapIndex, pins, link.Policy, holds);
+
+    private Result<BsdlParallelBus, JtagError> OpenParallel(DeviceLink link, ParallelPinMap pins, IReadOnlyDictionary<string, bool> holds) =>
+        BsdlParallelBus.Create(link.Session, link.Chain, link.TapIndex, pins, link.Policy, holds);
+
+    private Result<ChipMemory, JtagError> OpenMemory(DeviceLink link, CopperDeviceMap map, ChipWiring chip)
+    {
+        if (chip.Parallel is { } parallel)
+            return OpenParallel(link, parallel, chip.Holds).Map(bus => (ChipMemory)new ParallelMemory(bus, chip.Spec));
+        if (chip.Address is byte address)
+            return OpenI2c(link, map.I2c!.Pins, chip.Holds).Map(bus => (ChipMemory)new I2cMemory(bus, address, chip.Spec));
+        return OpenSpi(link, chip.Pins!, chip.Holds).Map(bus => (ChipMemory)new SpiMemory(bus, chip.Spec));
+    }
+
+    private async ValueTask<Result<ChipIntegrityResult, JtagError>> CheckChipAsync(
+        DeviceLink link, CopperDeviceMap map, ChipWiring chip, CancellationToken ct)
+    {
+        if (chip.Pins is { } pins)
+        {
+            return OpenSpi(link, pins, chip.Holds).TryGetValue(out BsdlSpiBus? spi, out JtagError? spiErr)
+                ? await ChipIntegrityVerifier.VerifySpiAsync(spi, chip.Spec, ct).ConfigureAwait(false)
+                : spiErr;
+        }
+
+        if (chip.Address is byte address)
+        {
+            return OpenI2c(link, map.I2c!.Pins, chip.Holds).TryGetValue(out BsdlI2cBus? i2c, out JtagError? i2cErr)
+                ? await ChipIntegrityVerifier.VerifyI2cAsync(i2c, address, chip.Spec, ct).ConfigureAwait(false)
+                : i2cErr;
+        }
+
+        if (chip.Parallel is { } parallel)
+        {
+            return OpenParallel(link, parallel, chip.Holds).TryGetValue(out BsdlParallelBus? bus, out JtagError? busErr)
+                ? await ChipIntegrityVerifier.VerifyParallelAsync(bus, chip.Spec, ct).ConfigureAwait(false)
+                : busErr;
+        }
+
+        return new ChipIntegrityResult(chip.Spec.Name, chip.Spec.Kind.ToString(), ChipCheckOutcome.NotTested,
+            "Kept deselected and never accessed, so its wiring is not proven.", []);
+    }
+
+    /// <summary>Turns a dedicated verifier's outcome into a list entry; a mismatch is a finding, anything else stops the run.</summary>
+    private static Result<ChipIntegrityResult, JtagError> ToResult<T>(
+        string name, Result<T, JtagError> verified, Func<T, IReadOnlyList<RegisterReading>> readings)
+    {
+        if (verified.TryGetValue(out T? report, out JtagError? error))
+            return new ChipIntegrityResult(name, name, ChipCheckOutcome.Pass, "The chip answered correctly.", readings(report));
+        return error is JtagError.DeviceMismatch
+            ? new ChipIntegrityResult(name, name, ChipCheckOutcome.Fail, error.Message, [])
+            : error;
+    }
+
+    private ValueTask<Result<T, JtagError>> MemoryAsync<T>(
+        string name, string? faultSpecs, Func<ChipMemory, ValueTask<Result<T, JtagError>>> operate, CancellationToken ct) =>
+        WithDeviceAsync("chips", m => m, faultSpecs, async (link, map) =>
+        {
+            ChipWiring? chip = map.Chips.FirstOrDefault(c => string.Equals(c.Spec.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (chip is null || chip.Spec.Kind == ChipKind.KeepDeselected)
+            {
+                string known = string.Join(", ", map.Chips.Where(c => ChipMemory.IsSupported(c.Spec.Kind)).Select(c => c.Spec.Name));
+                return new JtagError.Validation("chip", $"No memory is named '{name}'. Described memories: {(known.Length > 0 ? known : "none")}.");
+            }
+
+            return OpenMemory(link, map, chip).TryGetValue(out ChipMemory? memory, out JtagError? busErr)
+                ? await operate(memory).ConfigureAwait(false)
+                : busErr;
+        }, ct);
 
     private ValueTask<Result<T, JtagError>> OnfiAsync<T>(
         string? faultSpecs, Func<INand8Bus, ValueTask<Result<T, JtagError>>> operate, CancellationToken ct) =>
@@ -828,7 +1062,7 @@ public sealed class JtagCommandRegistry
             if (!CreateCopperBoard(faultSpecs).TryGetValue(out VirtualPcbBoard? board, out JtagError? boardErr))
                 return boardErr;
             await using var simulated = board.Transport;
-            return await operate(new DeviceLink(new JtagChainSession(simulated), board.Chain, board.TapIndex),
+            return await operate(new DeviceLink(new JtagChainSession(simulated), board.Chain, board.TapIndex, host.SafetyPolicy),
                 select(CopperDeviceMap.FromVirtualBoard(board))!).ConfigureAwait(false);
         }
 
@@ -855,7 +1089,7 @@ public sealed class JtagCommandRegistry
             bool released = false;
             try
             {
-                result = await operate(new DeviceLink(session, host.Chain, 0), wiring).ConfigureAwait(false);
+                result = await operate(new DeviceLink(session, host.Chain, 0, host.SafetyPolicy), wiring).ConfigureAwait(false);
             }
             finally
             {

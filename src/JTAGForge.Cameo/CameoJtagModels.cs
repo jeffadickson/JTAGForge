@@ -211,6 +211,7 @@ public sealed record class CameoExecutionReport(
 /// <param name="CancellationToken">Cancellation token forwarded to transport operations.</param>
 /// <param name="ModulePaths">Optional hermetic Cameo module search directories (for pluggable <c>chips/*.cameo</c> libraries).</param>
 /// <param name="PinAliases">Optional board pin aliases resolved by <c>jtag.pin_alias</c> (e.g. <c>led0 -> L16</c>).</param>
+/// <param name="Board">Chips described in the board file, if any.</param>
 public sealed record class CameoExecutionContext(
     PinSafetyPolicy SafetyPolicy,
     JtagCapabilities GrantedCapabilities,
@@ -224,4 +225,5 @@ public sealed record class CameoExecutionContext(
     long MaxSteps = 2_000_000,
     CancellationToken CancellationToken = default,
     IReadOnlyList<string>? ModulePaths = null,
-    IReadOnlyDictionary<string, string>? PinAliases = null);
+    IReadOnlyDictionary<string, string>? PinAliases = null,
+    CameoBoard? Board = null);

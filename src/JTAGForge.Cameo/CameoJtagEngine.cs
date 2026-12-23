@@ -52,7 +52,8 @@ public static class CameoJtagEngine
         long maxSteps = 2_000_000,
         CancellationToken cancellationToken = default,
         bool allowFlashWrite = false,
-        IReadOnlyList<string>? modulePaths = null)
+        IReadOnlyList<string>? modulePaths = null,
+        Func<VirtualPcbBoard, CameoBoard>? describeBoard = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -79,7 +80,8 @@ public static class CameoJtagEngine
             FstScope: "cameo_jtag",
             MaxSteps: maxSteps,
             CancellationToken: cancellationToken,
-            ModulePaths: modulePaths);
+            ModulePaths: modulePaths,
+            Board: describeBoard?.Invoke(board));
 
         return Execute(source, fileName, ctx);
     }
@@ -97,13 +99,28 @@ public static class CameoJtagEngine
         ArgumentNullException.ThrowIfNull(context);
 
         using var stage = Log.Stage("cameo.execute");
+        WireTraceRecorder? trace = context.Transport is not null ? new WireTraceRecorder(context.Transport) : null;
+        JtagChainSession? session = trace is not null ? new JtagChainSession(trace) : null;
+        Result<CameoExecutionReport, JtagError> result = Run(source, fileName, context, trace, session);
+
+        // A script that used the board file's chips on real hardware must not leave pins driven, however it ended.
+        if (context.Board?.ConfirmTarget is null || session is null || trace!.BatchCount == 0
+            || session.ReleaseToSafeBypassAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult().IsOk || !result.IsOk)
+            return result;
+        return new JtagError.OutcomeUnknown(
+            new RecoveryReport("cameo.run", context.BoardName, SafeStateAttempted: true, SafeStateConfirmed: false,
+                Guidance: "The script finished, but the chain reset failed, so pins may still be driven. Power-cycle or reset the board."),
+            "The script finished but the pins could not be confirmed released.");
+    }
+
+    private static Result<CameoExecutionReport, JtagError> Run(
+        string source, string fileName, CameoExecutionContext context, WireTraceRecorder? trace, JtagChainSession? session)
+    {
         try
         {
             IReadOnlyList<string> resolvedModulePaths = ResolveModulePaths(context.ModulePaths);
             using CameoEngine engine = CameoEngine.CreateHermetic(context.MaxSteps, resolvedModulePaths);
 
-            WireTraceRecorder? trace = context.Transport is not null ? new WireTraceRecorder(context.Transport) : null;
-            JtagChainSession? session = trace is not null ? new JtagChainSession(trace) : null;
             BsrWaveformRecorder? recorder = !string.IsNullOrWhiteSpace(context.FstOutputPath)
                 ? new BsrWaveformRecorder()
                 : null;
@@ -118,6 +135,7 @@ public static class CameoJtagEngine
                 context.BoardName,
                 context.IsSimulated,
                 context.PinAliases,
+                context.Board,
                 context.CancellationToken);
 
             engine.Expose("jtag", hostModule);

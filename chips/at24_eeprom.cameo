@@ -1,4 +1,6 @@
-// Pure Cameo-JTAG chip driver for I2C AT24Cxx EEPROMs (7-bit address, 1-byte word address).
+// Pure Cameo-JTAG chip driver for I2C AT24Cxx EEPROMs up to 256 bytes (7-bit address, 1-byte word address).
+// It shows how to write a driver from raw I2C transfers, and does not ask for FlashWrite. For larger parts, and for writes that
+// need FlashWrite, use chips/i2c_memory.
 
 export record At24Eeprom {
     bus: CameoI2cBus
@@ -12,29 +14,54 @@ export record At24Eeprom {
         return self.bus.write_read(self.address, { memAddr }, count)
     }
 
-    fn write_and_verify(memAddr: integer, data: {integer}) -> Result<boolean, JtagErrorInfo> {
-        var payload: {integer} = { memAddr }
-        for i = 1, #data {
-            payload[i + 1] = data[i]
+    // Waits for the internal write to finish: the EEPROM does not acknowledge until then.
+    fn wait_ready() -> Result<boolean, JtagErrorInfo> {
+        for tries = 1, 100 {
+            let ready = self.probe()
+            if ready.isErr() || ready.value() {
+                return ready
+            }
+            jtag.sleep(1.0)
         }
-        let wr = self.bus.write_read(self.address, payload, 0)
-        return match wr {
-            Err(e) => Result.err(e),
-            Ok(_) => match self.read_bytes(memAddr, #data) {
-                Err(e2) => Result.err(e2),
-                Ok(got) => {
-                    for i = 1, #data {
-                        if got[i - 1] != data[i] {
-                            return Result.err({
-                                code = "DEVICE_MISMATCH",
-                                message = "AT24 EEPROM verify mismatch at byte " .. tostring(i)
-                            })
-                        }
-                    }
-                    return Result.ok(true)
-                }
+        return Result.err({ code = "DEVICE_MISMATCH", message = "AT24 EEPROM did not answer after a write." })
+    }
+
+    fn write_and_verify(memAddr: integer, data: {integer}) -> Result<boolean, JtagErrorInfo> {
+        if memAddr < 0 || memAddr + #data > 256 {
+            return Result.err({ code = "VALIDATION", message = "AT24 writes must stay within 256 bytes." })
+        }
+        // Every AT24 part has pages of at least 8 bytes. A write that crosses a page would wrap around inside it.
+        var done = 0
+        while done < #data {
+            let at = memAddr + done
+            let count = math.min(8 - at % 8, #data - done)
+            var payload: {integer} = { at }
+            for i = 1, count {
+                payload[i + 1] = data[done + i]
+            }
+            let wr = self.bus.write_read(self.address, payload, 0)
+            if wr.isErr() {
+                return Result.err(wr.issue())
+            }
+            let ready = self.wait_ready()
+            if ready.isErr() {
+                return ready
+            }
+            done = done + count
+        }
+        let back = self.read_bytes(memAddr, #data)
+        if back.isErr() {
+            return Result.err(back.issue())
+        }
+        for i = 1, #data {
+            if back.value()[i - 1] != data[i] {
+                return Result.err({
+                    code = "DEVICE_MISMATCH",
+                    message = "AT24 EEPROM verify mismatch at byte " .. tostring(i)
+                })
             }
         }
+        return Result.ok(true)
     }
 }
 

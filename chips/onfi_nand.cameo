@@ -1,0 +1,149 @@
+// 8-bit parallel ONFI NAND flash driver. The organisation comes from the part's own parameter page.
+// Data is raw: no ECC is generated or applied.
+//
+//   let nand = create_onfi_nand(jtag.chip_nand8().value())
+
+export record OnfiNand {
+    bus: CameoNand8Bus
+
+    // Checks the wiring by reset, ONFI signature, ID, status and parameter page CRC. Pass -1 to accept any ID byte.
+    fn verify_copper(mfg: integer, device: integer) -> Result<OnfiNandReport, JtagErrorInfo> {
+        return self.bus.verify_onfi(mfg, device)
+    }
+
+    fn geometry() -> Result<OnfiNandGeometry, JtagErrorInfo> {
+        return self.bus.geometry()
+    }
+
+    fn read(page: integer, column: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.read(page, column, length)
+    }
+
+    // As read, but each page's spare bytes follow its data bytes.
+    fn read_with_spare(page: integer, column: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.read(page, column, length, true)
+    }
+
+    // Refuses blocks marked bad before erasing anything.
+    fn erase_blocks(first: integer, count: integer) -> Result<integer, JtagErrorInfo> {
+        return self.bus.erase(first, count)
+    }
+
+    // Programs and reads back, continuing into following pages. With eraseBlocks, whole blocks are erased first.
+    fn program(page: integer, column: integer, data: {integer}, eraseBlocks: boolean) -> Result<OnfiNandProgramSummary, JtagErrorInfo> {
+        return self.bus.program(page, column, data, eraseBlocks)
+    }
+
+    fn program_with_spare(page: integer, column: integer, data: {integer}, eraseBlocks: boolean) -> Result<OnfiNandProgramSummary, JtagErrorInfo> {
+        return self.bus.program(page, column, data, eraseBlocks, true)
+    }
+
+    // The maker marks a bad block in the first spare byte of its first, second or last page.
+    fn is_bad_block(block: integer) -> Result<boolean, JtagErrorInfo> {
+        let g = self.bus.geometry()
+        if g.isErr() {
+            return Result.err(g.issue())
+        }
+        let geometry = g.value()
+        let first = block * geometry.pagesPerBlock
+        for page in [first, first + 1, first + geometry.pagesPerBlock - 1] {
+            let marker = self.bus.read(page, geometry.pageBytes, 1, true)
+            if marker.isErr() {
+                return Result.err(marker.issue())
+            }
+            if marker.value()[0] != 0xFF {
+                return Result.ok(true)
+            }
+        }
+        return Result.ok(false)
+    }
+
+    // Lists the blocks marked bad. Each block takes several page reads, so scan a range at a time.
+    fn find_bad_blocks(first: integer, count: integer) -> Result<List<integer>, JtagErrorInfo> {
+        let found: List<integer> = []
+        for block = first, first + count - 1 {
+            let bad = self.is_bad_block(block)
+            if bad.isErr() {
+                return Result.err(bad.issue())
+            }
+            if bad.value() {
+                found.push(block)
+            }
+        }
+        return Result.ok(found)
+    }
+
+    fn wait_ready() -> Result<boolean, JtagErrorInfo> {
+        for tries = 1, 200 {
+            let ready = self.bus.sample_ready_busy()
+            if ready.isErr() || ready.value() {
+                return ready
+            }
+            jtag.sleep(1.0)
+        }
+        return Result.err({ code = "DEVICE_MISMATCH", message = "R/B# stayed low: the NAND is busy, or the pull-up is missing." })
+    }
+
+    // Sends a command and one address byte, waits, then reads. Always deselects the chip.
+    fn query(command: integer, address: integer, count: integer) -> Result<List<integer>, JtagErrorInfo> {
+        let sent = self.bus.send_command(command)
+            .andThen((_) => self.bus.send_address({ address }))
+            .andThen((_) => self.wait_ready())
+        let answer = sent.andThen((_) => self.bus.read_bytes(count))
+        let released = self.bus.deselect()
+        if answer.isOk() && released.isErr() {
+            return Result.err(released.issue())
+        }
+        return answer
+    }
+
+    fn read_id() -> Result<List<integer>, JtagErrorInfo> {
+        return self.query(0x90, 0x00, 4)
+    }
+
+    // The 16-byte unique ID, checked against its stored complement. Optional in ONFI.
+    fn read_unique_id() -> Result<List<integer>, JtagErrorInfo> {
+        let raw = self.query(0xED, 0x00, 32)
+        if raw.isErr() {
+            return raw
+        }
+        let bytes = raw.value()
+        let id: List<integer> = []
+        for i = 0, 15 {
+            if (bytes[i] ^ bytes[i + 16]) != 0xFF {
+                return Result.err({ code = "DEVICE_MISMATCH", message = "The unique ID does not match its complement. The part may not have one." })
+            }
+            id.push(bytes[i])
+        }
+        return Result.ok(id)
+    }
+
+    // Four parameter bytes of a feature, such as 0x01 for the timing mode.
+    fn get_feature(feature: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.query(0xEE, feature, 4)
+    }
+
+    // Features go back to their defaults at power-off.
+    fn set_feature(feature: integer, parameters: {integer}) -> Result<boolean, JtagErrorInfo> {
+        if #parameters != 4 {
+            return Result.err({ code = "VALIDATION", message = "A feature has four parameter bytes." })
+        }
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let sent = self.bus.send_command(0xEF)
+            .andThen((_) => self.bus.send_address({ feature }))
+            .andThen((_) => self.bus.write_bytes(parameters))
+            .andThen((_) => self.wait_ready())
+        let released = self.bus.deselect()
+        if sent.isOk() && released.isErr() {
+            return released
+        }
+        return sent
+    }
+}
+
+export fn create_onfi_nand(bus: CameoNand8Bus) -> OnfiNand {
+    return OnfiNand { bus = bus }
+}
