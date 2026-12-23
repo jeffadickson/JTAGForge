@@ -22,6 +22,10 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
     Console.Error.WriteLine("       jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]");
     Console.Error.WriteLine("       jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]");
     Console.Error.WriteLine("       jtagforge flash program-nor|program-nand --address <addr>|--page <p> [--column <c>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]");
+    Console.Error.WriteLine("       jtagforge flash read-onfi --page <p> --length <n> [--column <c>] [--include-spare] [--out <file.bin>] [--enable-extest] [--json]");
+    Console.Error.WriteLine("       jtagforge flash erase-onfi --block <b> [--count <n>] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
+    Console.Error.WriteLine("       jtagforge flash program-onfi --page <p> [--column <c>] --hex <bytes>|--file <image.bin> [--include-spare] [--no-erase] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
+    Console.Error.WriteLine("       (copper and flash use a real board with --probe <uri> --bsdl <file.bsd> --board-file <file.json>)");
     Console.Error.WriteLine("       jtagforge atpg run|discover-nets|buzz|golden-capture|golden-diff [--algorithm <alg>] [--tap N] [--cycles N] [--svf-out <file>] [--include-connectivity] [--enable-extest] [--inject-fault <spec>] [--json]");
     Console.Error.WriteLine("       jtagforge svf parse <file.svf> [--json]");
     Console.Error.WriteLine("       jtagforge mcp [--probe <uri>] [--bsdl <file.bsd>] [--board-file <file.json>] [--board copper-bench|interconnect-bench|tang-primer-20k-dock] [--simulate] [--enable-extest] [--enable-flash-write]");
@@ -48,6 +52,13 @@ string? flashAddress = null;
 string? flashPage = null;
 string? flashColumn = null;
 string? flashHex = null;
+string? flashLength = null;
+string? flashBlock = null;
+string? flashCount = null;
+string? flashFile = null;
+string? flashOut = null;
+bool includeSpare = false;
+bool ignoreBadBlocks = false;
 var positional = new List<string>();
 
 for (int i = 0; i < cliArgs.Length; i++)
@@ -149,6 +160,32 @@ for (int i = 0; i < cliArgs.Length; i++)
         case "--hex":
             if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--hex requires a hex byte string."); return 2; }
             flashHex = cliArgs[++i];
+            break;
+        case "--length":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--length requires a byte count."); return 2; }
+            flashLength = cliArgs[++i];
+            break;
+        case "--block":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--block requires a block number."); return 2; }
+            flashBlock = cliArgs[++i];
+            break;
+        case "--count":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--count requires a block count."); return 2; }
+            flashCount = cliArgs[++i];
+            break;
+        case "--file":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--file requires an image file path."); return 2; }
+            flashFile = cliArgs[++i];
+            break;
+        case "--out":
+            if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--out requires an output file path."); return 2; }
+            flashOut = cliArgs[++i];
+            break;
+        case "--include-spare":
+            includeSpare = true;
+            break;
+        case "--ignore-bad-blocks":
+            ignoreBadBlocks = true;
             break;
         case "--probe":
             if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--probe requires a probe URI (e.g. ftdi://ft2232/A, usb://auto, xvc://127.0.0.1:2542)."); return 2; }
@@ -447,7 +484,37 @@ switch (positional[0])
             return Print(await new JtagCommandRegistry(host).InvokeAsync("flash.program_nand", cmdArgs), json);
         }
 
-        Console.Error.WriteLine($"unknown flash subcommand '{positional[1]}'. Use program-nor or program-nand.");
+        string? onfiCommand = positional[1] switch
+        {
+            "read-onfi" => "flash.read_onfi_nand",
+            "erase-onfi" => "flash.erase_onfi_nand",
+            "program-onfi" => "flash.program_onfi_nand",
+            _ => null,
+        };
+        if (onfiCommand is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(flashPage)) cmdArgs["page"] = flashPage;
+            if (!string.IsNullOrWhiteSpace(flashColumn)) cmdArgs["column"] = flashColumn;
+            if (!string.IsNullOrWhiteSpace(flashLength)) cmdArgs["length"] = flashLength;
+            if (!string.IsNullOrWhiteSpace(flashBlock)) cmdArgs["block"] = flashBlock;
+            if (!string.IsNullOrWhiteSpace(flashCount)) cmdArgs["count"] = flashCount;
+            if (includeSpare) cmdArgs["includeSpare"] = "true";
+            if (ignoreBadBlocks) cmdArgs["ignoreBadBlocks"] = "true";
+
+            // The operator named this file explicitly, so its directory is the workspace for this one call.
+            JtagHostContext cliHost = host;
+            (string key, string? named) = onfiCommand == "flash.read_onfi_nand" ? ("outPath", flashOut) : ("path", flashFile);
+            if (!string.IsNullOrWhiteSpace(named))
+            {
+                string full = Path.GetFullPath(named);
+                cliHost = host with { WorkspaceRoot = Path.GetDirectoryName(full) ?? Directory.GetCurrentDirectory() };
+                cmdArgs[key] = full;
+            }
+
+            return Print(await new JtagCommandRegistry(cliHost).InvokeAsync(onfiCommand, cmdArgs), json);
+        }
+
+        Console.Error.WriteLine($"unknown flash subcommand '{positional[1]}'. Use program-nor, program-nand, read-onfi, erase-onfi, or program-onfi.");
         return 2;
     }
 

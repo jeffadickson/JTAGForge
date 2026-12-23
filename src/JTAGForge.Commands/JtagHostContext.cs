@@ -52,6 +52,9 @@ public sealed record class JtagHostContext(
     /// <summary>Optional virtual copper-bench factory (only configured on simulated copper-bench hosts).</summary>
     public Func<IReadOnlyList<BoardFault>, Result<VirtualPcbBoard, JtagError>>? CopperBenchFactory { get; init; }
 
+    /// <summary>External chips described by the board file, used by <c>copper.*</c> and <c>flash.*</c> on a real probe.</summary>
+    public CopperDeviceMap? Devices { get; init; }
+
     /// <summary>Optional virtual 2-TAP interconnect-bench factory (only configured on simulated interconnect-bench hosts).</summary>
     public Func<IReadOnlyList<BoardFault>, Result<VirtualInterconnectBoard, JtagError>>? InterconnectBenchFactory { get; init; }
 
@@ -166,6 +169,11 @@ public sealed record class JtagHostContext(
         IReadOnlyDictionary<string, string> aliases = boardDef?.PinAliases
             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        CopperDeviceMap? devices = null;
+        if (boardDef?.Devices is { } declared
+            && !CopperDeviceMap.FromBoard(declared, aliases, policy, bsdlModel).TryGetValue(out devices, out JtagError? devicesErr))
+            return devicesErr;
+
         uint expectedId = ParseHexIdCode(boardDef?.ExpectedIdCodeHex);
         string refDes = boardDef?.TargetRefDes ?? "U1";
         IReadOnlyList<ChainTap> chain = bsdlModel is not null
@@ -179,6 +187,7 @@ public sealed record class JtagHostContext(
             Chain = chain,
             Catalog = catalog,
             PinAliases = aliases,
+            Devices = devices,
             ClockHz = effectiveClock,
         };
     }

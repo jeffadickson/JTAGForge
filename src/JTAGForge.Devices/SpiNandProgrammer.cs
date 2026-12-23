@@ -26,7 +26,8 @@ public sealed record class SpiNandProgramReport(
 public static class SpiNandProgrammer
 {
     private const int PageBytes = 2048;
-    private const int MaxOipPolls = 64;
+    private const int MinOipPolls = 64;
+    private static readonly TimeSpan BusyTimeout = TimeSpan.FromMilliseconds(500);
 
     /// <summary>Reads <paramref name="length"/> bytes from <paramref name="pageAddress"/> at <paramref name="columnAddress"/>.</summary>
     public static async ValueTask<Result<byte[], JtagError>> ReadPageAsync(
@@ -117,7 +118,8 @@ public static class SpiNandProgrammer
 
     private static async ValueTask<Result<Unit, JtagError>> WaitReadyAsync(ISpiBus bus, CancellationToken ct)
     {
-        for (int i = 0; i < MaxOipPolls; i++)
+        var deadline = new BusyDeadline(MinOipPolls, BusyTimeout);
+        while (deadline.TryPoll())
         {
             Result<byte[], JtagError> res = await bus.TransferAsync(new byte[] { 0x0F, 0xC0 }, 1, ct).ConfigureAwait(false);
             if (!res.TryGetValue(out byte[]? sr, out JtagError? err))
@@ -126,6 +128,6 @@ public static class SpiNandProgrammer
                 return Unit.Value;
         }
 
-        return new JtagError.DeviceMismatch("OIP=0", "OIP=1", "SPI NAND stayed busy (OIP=1) after maximum status polls.");
+        return new JtagError.DeviceMismatch("OIP=0", "OIP=1", "SPI NAND stayed busy (OIP=1) past the erase/program time limit.");
     }
 }

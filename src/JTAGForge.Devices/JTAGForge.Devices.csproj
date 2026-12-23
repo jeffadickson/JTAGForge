@@ -3,6 +3,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="JTAGForge.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\JTAGForge.Abstractions\JTAGForge.Abstractions.csproj" />
     <ProjectReference Include="..\JTAGForge.Buses\JTAGForge.Buses.csproj" />
     <ProjectReference Include="$(LogForgeStaticLoggerProject)" />

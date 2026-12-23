@@ -45,6 +45,9 @@ The SPI NOR and SPI NAND copper-verification routines shall detect opens, shorts
 r[JF-DEV-003@v1]
 The parallel ONFI NAND copper-verification routine shall verify `CE#`, `CLE`, `ALE`, `WE#`, `RE#`, `R/B#`, and `IO[7:0]` (and `IO[15:8]` for 16-bit parts) using non-destructive Reset (`0xFF`) `R/B#` timing checks, Read ID (`0x90`) / ONFI signature reads, and parameter-page CRC verification.
 
+r[JF-DEV-004@v1]
+The `copper.*` and `flash.*` commands shall run against external chips described in a board file's `devices` section on any supported probe, confirming the scan chain's device count and IDCODEs before driving a pin and resetting the chain afterwards. Parallel 8-bit ONFI NAND shall support raw read, block erase and page program with readback verification, taking geometry from a CRC-valid parameter page, refusing write-protected parts and marked bad blocks before changing the array, and reporting an interrupted or timed-out write as `OutcomeUnknown`.
+
 ## 4. Interconnect ATPG, Fault Diagnosis & Reverse Engineering
 
 r[JF-ATPG-001@v1]

@@ -141,4 +141,20 @@ public sealed class JtagForgeClient
     public ValueTask<Result<SpiNandProgramReport, JtagError>> ProgramSpiNandPageAsync(
         uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
         registry.ProgramSpiNandPageAsync(pageAddress, columnAddress, data, eraseBlock, faultSpecs, cancellationToken);
+
+    /// <summary>Reads raw bytes from parallel ONFI NAND (requires ExtestDrive).</summary>
+    public ValueTask<Result<OnfiNandReadReport, JtagError>> ReadOnfiNandAsync(
+        long page, int column, int length, bool includeSpare = false, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ReadOnfiNandAsync(page, column, length, includeSpare, faultSpecs, cancellationToken);
+
+    /// <summary>Erases parallel ONFI NAND blocks (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<OnfiNandEraseReport, JtagError>> EraseOnfiNandAsync(
+        long firstBlock, int count = 1, bool ignoreBadBlocks = false, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.EraseOnfiNandAsync(firstBlock, count, ignoreBadBlocks, faultSpecs, cancellationToken);
+
+    /// <summary>Erases (optional), programs, and verifies parallel ONFI NAND (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<OnfiNandProgramReport, JtagError>> ProgramOnfiNandAsync(
+        long page, int column, byte[] data, bool includeSpare = false, bool eraseBlocks = true, bool ignoreBadBlocks = false,
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ProgramOnfiNandAsync(page, column, data, includeSpare, eraseBlocks, ignoreBadBlocks, faultSpecs, cancellationToken);
 }

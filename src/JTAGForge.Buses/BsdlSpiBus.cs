@@ -39,10 +39,11 @@ public sealed class BsdlSpiBus : ISpiBus
         int tapIndex,
         SpiPinMap pins,
         PinSafetyPolicy policy,
-        BsrWaveformRecorder? recorder = null)
+        BsrWaveformRecorder? recorder = null,
+        IReadOnlyDictionary<string, bool>? holds = null)
     {
         ArgumentNullException.ThrowIfNull(pins);
-        if (!BusFrames.Create(session, chain, tapIndex, policy).TryGetValue(out BusFrames? f, out JtagError? error))
+        if (!BusFrames.Create(session, chain, tapIndex, policy, holds).TryGetValue(out BusFrames? f, out JtagError? error))
             return error;
 
         string[] required = string.IsNullOrWhiteSpace(pins.Mosi)

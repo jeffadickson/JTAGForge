@@ -1,0 +1,35 @@
+{
+  // Template for your own board. Copy it, then replace every pin with the package pins from your schematic.
+  // The pins below match the simulated copper bench (fpga_copper_bench.bsd), not a real product.
+  "name": "copper-bench-example",
+  "description": "Example wiring: SPI NOR, SPI NAND, 8-bit ONFI NAND and I2C behind one FPGA.",
+  "defaultProbe": "usb://auto",
+  "defaultClockHz": 6000000,
+  "targetRefDes": "U1",
+  "expectedIdCodeHex": "0x0000081B",
+  "pinAliases": { "nand_ce_n": "A12", "nand_rb_n": "F12" },
+  "forbiddenPins": [ "M1" ],
+  "forbiddenNets": [ "PWR_EN", "GND" ],
+  "devices": {
+    "spiNor": {
+      "cs": "L14", "clk": "L16", "mosi": "K14", "miso": "K15",
+      "expectedId": "EF4016",
+      "expectIdleMisoHigh": true,
+      // Chips that share SCK/MOSI/MISO must be deselected while this one is used.
+      "hold": { "L15": "high" }
+    },
+    "spiNand": {
+      "cs": "L15", "clk": "L16", "mosi": "K14", "miso": "K15",
+      "expectedId": "EFAA",
+      "hold": { "L14": "high" }
+    },
+    "onfiNand": {
+      "ce": "nand_ce_n", "cle": "B12", "ale": "C12", "we": "D12", "re": "E12", "rb": "nand_rb_n",
+      // IO0 first. Check the BSDL: a port declared (7 downto 0) lists its pins with bit 7 first.
+      "io": [ "H4", "H3", "H2", "H1", "G4", "G3", "G2", "G1" ],
+      "expectedId": "2CF1"
+      // If WP# is wired to the FPGA, add: "hold": { "<pin>": "high" }
+    },
+    "i2c": { "scl": "J1", "sda": "J2", "expectedAddresses": [ "0x50" ] }
+  }
+}

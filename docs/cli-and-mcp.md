@@ -13,6 +13,9 @@ jtagforge netlist safety <pcbforge|ipc356|kicad> <file> <refdes> [--json]
 jtagforge copper spi-nor|spi-nand|onfi-nand|i2c-scan [--enable-extest] [--inject-fault <spec>] [--fst <file>] [--json]
 jtagforge flash program-nor --address <addr> --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash program-nand --page <page> [--column <col>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
+jtagforge flash read-onfi --page <p> --length <n> [--column <c>] [--include-spare] [--out <file.bin>] [--enable-extest] [--json]
+jtagforge flash erase-onfi --block <b> [--count <n>] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]
+jtagforge flash program-onfi --page <p> [--column <c>] --hex <bytes>|--file <image.bin> [--include-spare] [--no-erase] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]
 jtagforge atpg run [--algorithm modified_counting|true_complement|walking1|walking0] [--enable-extest] [--inject-fault <spec>] [--svf-out <file>] [--json]
 jtagforge atpg discover-nets [--enable-extest] [--inject-fault <spec>] [--json]
 jtagforge atpg buzz <pin> [--tap N] [--cycles N] [--enable-extest] [--inject-fault <spec>] [--json]
@@ -29,7 +32,8 @@ read-only unless `--enable-extest` or `--enable-flash-write` is passed.
 Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.parse`, `chain.scan`,
 `pin.sample`, `netlist.safety_check`, `copper.verify_spi_nor`, `copper.verify_spi_nand`,
 `copper.verify_onfi_nand`, `copper.scan_i2c`, `atpg.run`, `atpg.discover_nets`, `atpg.buzz`,
-`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`, `flash.program_nor`, `flash.program_nand`, `probe.scan`.
+`atpg.golden_capture`, `atpg.golden_diff`, `svf.parse`, `flash.program_nor`, `flash.program_nand`,
+`flash.read_onfi_nand`, `flash.erase_onfi_nand`, `flash.program_onfi_nand`, `probe.scan`.
 
 ## Phase 1 commands
 
@@ -58,7 +62,32 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 | `svf.parse` | ReadOnly | Parse and validate SVF text (`source`) or a workspace-confined `.svf` file (`path`). |
 | `flash.program_nor` | ExtestDrive + FlashWrite | Erase (optional), program, and byte-verify JEDEC SPI NOR flash. |
 | `flash.program_nand` | ExtestDrive + FlashWrite | Erase block (optional), program page, and byte-verify SPI NAND flash. |
+| `flash.read_onfi_nand` | ExtestDrive | Read raw bytes (`page`, `column`, `length`, `includeSpare`) from parallel ONFI NAND as hex, or into a new workspace file (`outPath`; required above 64 KiB). |
+| `flash.erase_onfi_nand` | ExtestDrive + FlashWrite | Erase parallel ONFI NAND blocks (`block`, `count`). Marked bad blocks are refused unless `ignoreBadBlocks=true`. |
+| `flash.program_onfi_nand` | ExtestDrive + FlashWrite | Program and verify raw data (`hexData` or workspace `path`) from `page`/`column`. Erases every touched block first unless `erase=false`. |
 | `probe.scan` | ReadOnly | Scan local USB buses for recognized JTAG probes (`ftdi://`, `ch347://`, `dirtyjtag://`). |
+
+## Testing and programming chips on your own board
+
+1. Copy `boards/copper-bench-example.json` and replace the pins with those from your schematic. Describe only the chips
+   you have. Pins may be package pins, BSDL port names or `pinAliases`. Use `hold` for pins that must stay high or low,
+   such as `WP#`, `HOLD#` or the chip select of another chip on the same bus.
+2. Check the wiring, which writes nothing:
+   ```text
+   jtagforge copper onfi-nand --probe usb://auto --bsdl <device.bsd> --board-file <board.json> --enable-extest
+   ```
+3. Program an image and verify it. This erases every block the image touches, including pages the image does not cover:
+   ```text
+   jtagforge flash program-onfi --page 0 --file image.bin --probe usb://auto --bsdl <device.bsd> --board-file <board.json> --enable-extest --enable-flash-write
+   ```
+
+Before any pin is driven, the scan chain must hold exactly the declared device, matching the BSDL IDCODE and
+`expectedIdCodeHex` (the revision nibble of the latter is ignored). The board file describes a single-device chain.
+Wiring errors are reported at startup. The chain is reset after each command so no pin stays driven.
+
+NAND data is raw: no ECC is generated or applied, and bad blocks are refused rather than skipped. To store data that a
+boot ROM or file system will read, build an image that already contains its ECC and pass `--include-spare`. Verification
+is exact, so on a worn part a single flipped bit fails it.
 
 ## Running on a physical Tang Primer 20K Dock (Phase 6)
 

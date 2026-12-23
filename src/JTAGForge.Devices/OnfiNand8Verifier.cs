@@ -46,7 +46,8 @@ public sealed record class OnfiNandCopperReport(
 /// </summary>
 public static class OnfiNand8Verifier
 {
-    private const int MaxReadyPolls = 16;
+    private const int MinReadyPolls = 16;
+    private static readonly TimeSpan ReadyTimeout = TimeSpan.FromMilliseconds(20);
     private const int ParameterPageLength = 256;
 
     /// <summary>ONFI CRC-16: polynomial 0x8005, initial value 0x4F4E, MSB first, no final XOR.</summary>
@@ -76,10 +77,11 @@ public static class OnfiNand8Verifier
         return result;
     }
 
-    private static async ValueTask<Result<(bool Ready, bool Busy), JtagError>> WaitReadyAsync(INand8Bus bus, CancellationToken ct)
+    internal static async ValueTask<Result<(bool Ready, bool Busy), JtagError>> WaitReadyAsync(INand8Bus bus, CancellationToken ct)
     {
         bool sawBusy = false;
-        for (int i = 0; i < MaxReadyPolls; i++)
+        var deadline = new BusyDeadline(MinReadyPolls, ReadyTimeout);
+        while (deadline.TryPoll())
         {
             if (!(await bus.SampleReadyBusyAsync(ct).ConfigureAwait(false)).TryGetValue(out bool ready, out JtagError? error))
                 return error;
@@ -91,7 +93,7 @@ public static class OnfiNand8Verifier
         return (false, true);
     }
 
-    private static async ValueTask<Result<byte[], JtagError>> CommandAddressReadAsync(
+    internal static async ValueTask<Result<byte[], JtagError>> CommandAddressReadAsync(
         INand8Bus bus, byte command, byte address, int count, CancellationToken ct)
     {
         if ((await bus.SendCommandAsync(command, ct).ConfigureAwait(false)).TryGetError(out JtagError? cmdError))

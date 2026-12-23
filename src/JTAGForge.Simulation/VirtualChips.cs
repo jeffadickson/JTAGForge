@@ -356,6 +356,17 @@ internal sealed class VirtualAdc12S101Chip(string csNet, string sclkNet, string 
 /// <summary>Micron-like 8-bit asynchronous ONFI NAND: Reset, Read ID (0x20 = "ONFI", 0x00 = ID), Status, Parameter Page.</summary>
 internal sealed class VirtualOnfiNand8Chip : IVirtualChip
 {
+    private const int PageBytes = 2048 + 64;
+    private const int DataBytes = 2048;
+    private const int PagesPerBlock = 64;
+    private const int BlockCount = 1024;
+
+    /// <summary>A block that leaves the factory marked bad: its marker reads 0x00 and erase/program report failure.</summary>
+    internal const int FactoryBadBlock = BlockCount - 1;
+
+    private readonly Dictionary<int, byte[]> array = new() { [FactoryBadBlock * PagesPerBlock] = BadMarkerPage() };
+    private byte[] pageRegister = Blank();
+    private bool failed;
     private static readonly byte[] ParameterPage = BuildParameterPage();
 
     private readonly string ce;
@@ -370,6 +381,7 @@ internal sealed class VirtualOnfiNand8Chip : IVirtualChip
     private byte[]? output;
     private int outputPos;
     private int busy;
+    private int writePos;
     private byte? ioOut;
     private bool prevWe = true;
     private bool prevRe = true;
@@ -384,6 +396,27 @@ internal sealed class VirtualOnfiNand8Chip : IVirtualChip
         this.rb = rb;
         this.io = [.. io];
     }
+
+    private static byte[] Blank()
+    {
+        byte[] page = new byte[PageBytes];
+        Array.Fill(page, (byte)0xFF);
+        return page;
+    }
+
+    private static byte[] BadMarkerPage()
+    {
+        byte[] page = Blank();
+        page[DataBytes] = 0x00;
+        return page;
+    }
+
+    private int Column => address.Count >= 2 ? address[0] | (address[1] << 8) : 0;
+
+    private int Row(int firstCycle) =>
+        address.Count >= firstCycle + 3
+            ? (address[firstCycle] | (address[firstCycle + 1] << 8) | (address[firstCycle + 2] << 16)) % (BlockCount * PagesPerBlock)
+            : -1;
 
     private static byte[] BuildParameterPage()
     {
@@ -403,7 +436,9 @@ internal sealed class VirtualOnfiNand8Chip : IVirtualChip
         page[100] = 0x01;
         page[101] = 0x23;
         page[102] = 0x01;
-        for (int i = 110; i < 254; i++)
+        page[110] = 0x04; // programs per page
+        page[112] = 0x01; // ECC bits required
+        for (int i = 113; i < 254; i++)
             page[i] = (byte)((i * 37) ^ 0xA5);
         ushort crc = OnfiNand8Verifier.ComputeOnfiCrc16(page.AsSpan(0, 254));
         page[254] = (byte)(crc & 0xFF);
@@ -442,6 +477,8 @@ internal sealed class VirtualOnfiNand8Chip : IVirtualChip
                     OnCommand(value);
                 else if (aleLevel && !cleLevel)
                     OnAddress(value);
+                else if (!cleLevel && !aleLevel)
+                    OnData(value);
             }
 
             if (reLevel && !prevRe && output is not null)
@@ -454,19 +491,75 @@ internal sealed class VirtualOnfiNand8Chip : IVirtualChip
         prevRe = reLevel;
     }
 
+    private void OnData(byte value)
+    {
+        if (command != 0x80 || address.Count < 5)
+            return;
+        if (writePos < PageBytes)
+            pageRegister[writePos++] = value;
+    }
+
     private void OnCommand(byte value)
     {
+        byte previous = command;
         command = value;
+        switch (value)
+        {
+            case 0x30 when previous == 0x00 && Row(2) is >= 0 and int readRow:
+            {
+                byte[] page = array.TryGetValue(readRow, out byte[]? stored) ? stored : Blank();
+                output = Column < PageBytes ? page[Column..] : [0xFF];
+                outputPos = 0;
+                busy = 8;
+                break;
+            }
+
+            case 0xD0 when previous == 0x60 && Row(0) is >= 0 and int eraseRow:
+            {
+                int block = eraseRow / PagesPerBlock;
+                failed = block == FactoryBadBlock;
+                for (int p = 0; !failed && p < PagesPerBlock; p++)
+                    array.Remove((block * PagesPerBlock) + p);
+                busy = 12;
+                break;
+            }
+
+            case 0x10 when previous == 0x80 && Row(2) is >= 0 and int programRow:
+            {
+                failed = programRow / PagesPerBlock == FactoryBadBlock;
+                if (!failed)
+                {
+                    // Programming can only clear bits; setting them needs an erase.
+                    byte[] page = array.TryGetValue(programRow, out byte[]? stored) ? stored : Blank();
+                    for (int i = 0; i < PageBytes; i++)
+                        page[i] &= pageRegister[i];
+                    array[programRow] = page;
+                }
+
+                busy = 8;
+                break;
+            }
+        }
+
         address.Clear();
         switch (value)
         {
+            case 0x00:
+            case 0x60:
+                output = null;
+                break;
+            case 0x80:
+                output = null;
+                pageRegister = Blank();
+                writePos = 0;
+                break;
             case 0xFF:
                 busy = 8;
                 output = [0xE0];
                 outputPos = 0;
                 break;
             case 0x70:
-                output = [0xE0];
+                output = [(byte)((busy > 0 ? 0x80 : 0xE0) | (failed ? 0x01 : 0x00))];
                 outputPos = 0;
                 break;
             case 0x90:
@@ -479,6 +572,8 @@ internal sealed class VirtualOnfiNand8Chip : IVirtualChip
     private void OnAddress(byte value)
     {
         address.Add(value);
+        if (command == 0x80 && address.Count == 2)
+            writePos = Column;
         if (address.Count != 1)
             return;
         if (command == 0x90)
