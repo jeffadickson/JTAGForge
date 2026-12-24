@@ -134,13 +134,15 @@ public sealed record CameoSpiNorProgramSummary(
 /// <param name="BytesProgrammed">Number of bytes written and verified.</param>
 /// <param name="BlockErased">True when a block erase preceded programming.</param>
 /// <param name="Verified">True when readback matched byte-for-byte.</param>
+/// <param name="Unlocked">True when block protection was found and cleared first.</param>
 [HostRecord(Name = "SpiNandProgramSummary")]
 public sealed record CameoSpiNandProgramSummary(
     int PageAddress,
     int ColumnAddress,
     int BytesProgrammed,
     bool BlockErased,
-    bool Verified);
+    bool Verified,
+    bool Unlocked);
 
 /// <summary>A <c>@test</c> declaration extracted from a Cameo-JTAG script AST.</summary>
 /// <param name="Name">Declared test name.</param>

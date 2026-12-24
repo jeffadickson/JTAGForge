@@ -193,10 +193,10 @@ public sealed class CameoSpiBus
             : CameoResult<int[], CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
 
-    /// <summary>Erases block (optional), programs a SPI NAND page, and verifies readback (requires <see cref="JtagCapabilities.FlashWrite"/>).</summary>
+    /// <summary>Erases block (optional), programs a SPI NAND page, and verifies readback (requires <see cref="JtagCapabilities.FlashWrite"/>). Refuses a write-protected part and a block marked bad unless told otherwise.</summary>
     [Expose("program_nand_page")]
     public CameoResult<CameoSpiNandProgramSummary, CameoJtagError> ProgramNandPage(
-        int pageAddress, int columnAddress, int[] dataBytes, bool eraseBlock = true)
+        int pageAddress, int columnAddress, int[] dataBytes, bool eraseBlock = true, bool unlock = false, bool ignoreBadBlocks = false)
     {
         if ((granted & JtagCapabilities.FlashWrite) != JtagCapabilities.FlashWrite)
             return CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(
@@ -206,11 +206,11 @@ public sealed class CameoSpiBus
         if (!CameoInteropHelpers.ToBytes(dataBytes, nameof(dataBytes)).TryGetValue(out byte[]? bytes, out JtagError? byteErr))
             return CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(byteErr));
 
-        Result<SpiNandProgramReport, JtagError> res = SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, (uint)pageAddress, (ushort)columnAddress, bytes, eraseBlock, ct)
+        Result<SpiNandProgramReport, JtagError> res = SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, (uint)pageAddress, (ushort)columnAddress, bytes, eraseBlock, unlock, ignoreBadBlocks, ct)
             .AsTask().GetAwaiter().GetResult();
         return res.TryGetValue(out SpiNandProgramReport? r, out JtagError? err)
             ? CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Ok(new CameoSpiNandProgramSummary(
-                (int)r.PageAddress, r.ColumnAddress, r.BytesProgrammed, r.BlockErased, r.Verified))
+                (int)r.PageAddress, r.ColumnAddress, r.BytesProgrammed, r.BlockErased, r.Verified, r.Unlocked))
             : CameoResult<CameoSpiNandProgramSummary, CameoJtagError>.Err(CameoInteropHelpers.ToCameoError(err));
     }
 }

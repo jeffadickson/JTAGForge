@@ -16,7 +16,7 @@ record pin levels to `.fst` waveforms via `BsrWaveformRecorder` (`Cameo.Fst`).
 | `OnfiNand8Verifier` | `INand8Bus` | Reset (`0xFF`) + `R/B#` observation, `"ONFI"` signature (`0x90 @ 0x20`), ID (`0x90 @ 0x00`), status (`0x70`), 256-byte Parameter Page (`0xEC`) with ONFI CRC-16 (poly `0x8005`, init `0x4F4E`). |
 | `I2cBusScanner` | `II2cBus` | Idle `SCL`/`SDA` pull-up check followed by 7-bit address scan and expected-address verification. |
 | `SpiNorProgrammer` | `ISpiBus` | `0x03` read plus `FlashWrite`-gated `0x06` WREN, `0x20` 4 KiB sector erase, `0x02` 256B page program, `0x05` WIP polling, and readback verify. |
-| `SpiNandProgrammer` | `ISpiBus` | `0x13`/`0x03` page read plus `FlashWrite`-gated `0xD8` block erase, `0x02` load, `0x10` execute, `0x0F 0xC0` OIP polling, and readback verify. |
+| `SpiNandProgrammer` | `ISpiBus` | `0x13`/`0x03` page read plus `FlashWrite`-gated `0xD8` block erase, `0x02` load, `0x10` execute, `0x0F 0xC0` busy and fail flags, and readback verify. Refuses protected parts (unless asked to unlock) and blocks marked bad. Assumes 2048-byte pages and 64 pages per block. |
 | `OnfiNand8Programmer` | `INand8Bus` | `0x00`/`0x30` raw page read plus `FlashWrite`-gated `0x60`/`0xD0` block erase and `0x80`/`0x10` page program, with parameter-page geometry, bad-block and `WP#` checks, `0x70` status and readback verify. |
 | `ChipIntegrityVerifier` | `ISpiBus`, `II2cBus`, `IParallelBus` | Read-only first-pass check for every other chip kind (table below). |
 | `SpiMemory`, `I2cMemory`, `ParallelMemory` | `ISpiBus`, `II2cBus`, `IParallelBus` | SRAM, FRAM, MRAM and EEPROM read, plus `FlashWrite`-gated verified write and a pattern test that restores the contents. The parallel test also proves every address line. |

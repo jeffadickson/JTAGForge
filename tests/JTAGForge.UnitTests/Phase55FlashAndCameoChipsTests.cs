@@ -60,7 +60,7 @@ public class Phase55FlashAndCameoChipsTests
         BsdlSpiBus bus = Ok(BsdlSpiBus.Create(session, board.Chain, board.TapIndex, board.NandPins, board.SafetyPolicy));
 
         byte[] payload = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0];
-        SpiNandProgramReport report = Ok(await SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, pageAddress: 2, columnAddress: 16, payload, eraseBlock: true, CancellationToken.None));
+        SpiNandProgramReport report = Ok(await SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, pageAddress: 2, columnAddress: 16, payload, eraseBlock: true, cancellationToken: CancellationToken.None));
 
         Assert.Equal(2u, report.PageAddress);
         Assert.Equal((ushort)16, report.ColumnAddress);

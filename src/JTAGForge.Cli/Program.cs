@@ -26,7 +26,8 @@ if (cliArgs.Length == 0 || cliArgs[0] is "-h" or "--help")
     Console.Error.WriteLine("       jtagforge memory read --chip <name> [--address <a>] --length <n> [--enable-extest] [--json]");
     Console.Error.WriteLine("       jtagforge memory write --chip <name> --address <a> --hex <bytes>|--file <image.bin> [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge memory test --chip <name> [--address <a>] [--length <n>] [--enable-extest --enable-flash-write] [--json]");
-    Console.Error.WriteLine("       jtagforge flash program-nor|program-nand --address <addr>|--page <p> [--column <c>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]");
+    Console.Error.WriteLine("       jtagforge flash program-nor --address <addr> --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]");
+    Console.Error.WriteLine("       jtagforge flash program-nand --page <p> [--column <c>] --hex <bytes> [--no-erase] [--unlock] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge flash read-onfi --page <p> --length <n> [--column <c>] [--include-spare] [--out <file.bin>] [--enable-extest] [--json]");
     Console.Error.WriteLine("       jtagforge flash erase-onfi --block <b> [--count <n>] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
     Console.Error.WriteLine("       jtagforge flash program-onfi --page <p> [--column <c>] --hex <bytes>|--file <image.bin> [--include-spare] [--no-erase] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]");
@@ -65,6 +66,7 @@ string? flashOut = null;
 string? chipName = null;
 bool includeSpare = false;
 bool ignoreBadBlocks = false;
+bool unlock = false;
 var positional = new List<string>();
 
 for (int i = 0; i < cliArgs.Length; i++)
@@ -196,6 +198,9 @@ for (int i = 0; i < cliArgs.Length; i++)
             break;
         case "--ignore-bad-blocks":
             ignoreBadBlocks = true;
+            break;
+        case "--unlock":
+            unlock = true;
             break;
         case "--probe":
             if (i + 1 >= cliArgs.Length) { Console.Error.WriteLine("--probe requires a probe URI (e.g. ftdi://ft2232/A, usb://auto, xvc://127.0.0.1:2542)."); return 2; }
@@ -527,6 +532,8 @@ switch (positional[0])
         {
             if (!string.IsNullOrWhiteSpace(flashPage)) cmdArgs["page"] = flashPage;
             if (!string.IsNullOrWhiteSpace(flashColumn)) cmdArgs["column"] = flashColumn;
+            if (unlock) cmdArgs["unlock"] = "true";
+            if (ignoreBadBlocks) cmdArgs["ignoreBadBlocks"] = "true";
             return Print(await new JtagCommandRegistry(host).InvokeAsync("flash.program_nand", cmdArgs), json);
         }
 

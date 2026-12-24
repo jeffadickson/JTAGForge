@@ -16,7 +16,7 @@ jtagforge memory read --chip <name> [--address <a>] --length <n> [--enable-extes
 jtagforge memory write --chip <name> --address <a> --hex <bytes>|--file <image.bin> [--enable-extest --enable-flash-write] [--json]
 jtagforge memory test --chip <name> [--address <a>] [--length <n>] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash program-nor --address <addr> --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
-jtagforge flash program-nand --page <page> [--column <col>] --hex <bytes> [--no-erase] [--enable-extest --enable-flash-write] [--json]
+jtagforge flash program-nand --page <page> [--column <col>] --hex <bytes> [--no-erase] [--unlock] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash read-onfi --page <p> --length <n> [--column <c>] [--include-spare] [--out <file.bin>] [--enable-extest] [--json]
 jtagforge flash erase-onfi --block <b> [--count <n>] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]
 jtagforge flash program-onfi --page <p> [--column <c>] --hex <bytes>|--file <image.bin> [--include-spare] [--no-erase] [--ignore-bad-blocks] [--enable-extest --enable-flash-write] [--json]
@@ -69,7 +69,7 @@ Tools: `system.info`, `cameo.preflight`, `cameo.run`, `pin.check_safety`, `bsdl.
 | `atpg.golden_diff` | ReadOnly | Compare a candidate board signature against a golden board signature. |
 | `svf.parse` | ReadOnly | Parse and validate SVF text (`source`) or a workspace-confined `.svf` file (`path`). |
 | `flash.program_nor` | ExtestDrive + FlashWrite | Erase (optional), program, and byte-verify JEDEC SPI NOR flash. |
-| `flash.program_nand` | ExtestDrive + FlashWrite | Erase block (optional), program page, and byte-verify SPI NAND flash. |
+| `flash.program_nand` | ExtestDrive + FlashWrite | Erase block (optional), program page, and byte-verify SPI NAND flash. A write-protected part is refused unless `unlock=true`; many parts power up protected. It then stays unlocked until power-off. A block marked bad is refused unless `ignoreBadBlocks=true`. |
 | `flash.read_onfi_nand` | ExtestDrive | Read raw bytes (`page`, `column`, `length`, `includeSpare`) from parallel ONFI NAND as hex, or into a new workspace file (`outPath`; required above 64 KiB). |
 | `flash.erase_onfi_nand` | ExtestDrive + FlashWrite | Erase parallel ONFI NAND blocks (`block`, `count`). Marked bad blocks are refused unless `ignoreBadBlocks=true`. |
 | `flash.program_onfi_nand` | ExtestDrive + FlashWrite | Program and verify raw data (`hexData` or workspace `path`) from `page`/`column`. Erases every touched block first unless `erase=false`. |

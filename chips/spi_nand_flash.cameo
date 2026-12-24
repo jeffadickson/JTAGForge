@@ -101,7 +101,7 @@ export record SpiNandFlash {
         if protection.isErr() {
             return Result.err(protection.issue())
         }
-        if (protection.value() & 0x7C) != 0 {
+        if (protection.value() & 0x78) != 0 {
             return Result.err({ code = "VALIDATION", message = "The NAND is write protected. Call unlock first." })
         }
         if ignoreBadBlock {
@@ -143,11 +143,8 @@ export record SpiNandFlash {
 
     // Programs part of one blank page and reads it back. Program the pages of a block in ascending order.
     fn program_page(page: integer, column: integer, data: {integer}, ignoreBadBlock: boolean) -> Result<SpiNandProgramSummary, JtagErrorInfo> {
-        let ok = self.may_change(page ~/ PAGES_PER_BLOCK, ignoreBadBlock)
-        if ok.isErr() {
-            return Result.err(ok.issue())
-        }
-        return self.bus.program_nand_page(page, column, data, false)
+        // The bus call itself refuses a protected part or a block marked bad.
+        return self.bus.program_nand_page(page, column, data, false, false, ignoreBadBlock)
     }
 }
 

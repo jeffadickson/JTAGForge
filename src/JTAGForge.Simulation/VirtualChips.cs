@@ -288,7 +288,7 @@ internal sealed class VirtualSpiNandChip(string cs, string sck, string mosi, str
 
     private static int Row(IReadOnlyList<byte> bytes) => ((bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) % (BlockCount * PagesPerBlock);
 
-    private bool Refuses(int row) => protection != 0 || row / PagesPerBlock == BlockCount - 1;
+    private bool Refuses(int row) => (protection & 0x78) != 0 || row / PagesPerBlock == BlockCount - 1;
 
     protected override (SpiAction Action, byte[] Response) OnByte(IReadOnlyList<byte> bytes)
     {

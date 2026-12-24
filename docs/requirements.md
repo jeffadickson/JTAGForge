@@ -51,6 +51,9 @@ The `copper.*` and `flash.*` commands shall run against external chips described
 r[JF-DEV-005@v1]
 `copper.check_all` shall check every chip described in the board file using only operations that change neither stored data nor outputs (IDs, status registers, listed register reads, and setting and clearing a volatile write-enable latch), report pass, fail, inconclusive or not tested per chip, and never report a pass when a stuck line could give the same reading. While any chip is accessed, the chip selects of all other described chips shall be held inactive, and chips that cannot be read back shall never be accessed. SPI SRAM, FRAM, MRAM and EEPROM, I2C SRAM, FRAM and EEPROM, and asynchronous 8-bit and 16-bit parallel SRAM, FRAM and MRAM shall support read, verified write, and a pattern test that restores the original contents.
 
+r[JF-DEV-006@v1]
+SPI NAND page programming shall refuse a write-protected part unless the caller asks for it to be unlocked, refuse a block marked bad unless the caller turns that check off, report the part's own erase and program fail flags, and report a timed-out write as `OutcomeUnknown`. A refusal shall leave the part unchanged. Unlocking shall clear only the block-protect bits and be stated in the report.
+
 ## 4. Interconnect ATPG, Fault Diagnosis & Reverse Engineering
 
 r[JF-ATPG-001@v1]

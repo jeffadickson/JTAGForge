@@ -63,7 +63,7 @@ public sealed class JtagCommandRegistry
             new("atpg.golden_diff", "Compare a candidate board signature against a golden board signature.", JtagCapabilities.ReadOnly),
             new("svf.parse", "Parse and validate SVF text (source) or a workspace-confined .svf file (path).", JtagCapabilities.ReadOnly),
             new("flash.program_nor", "Erase (optional), program, and readback-verify bytes in JEDEC SPI NOR flash (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
-            new("flash.program_nand", "Erase block (optional), program page, and readback-verify bytes in SPI NAND flash (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
+            new("flash.program_nand", "Erase block (optional), program page, and readback-verify bytes in SPI NAND flash. Refuses a write-protected part unless unlock=true, and a block marked bad unless ignoreBadBlocks=true (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
             new("flash.read_onfi_nand", "Read raw bytes from 8-bit parallel ONFI NAND (page, column, length, includeSpare) as hex or into a new workspace file (outPath).", JtagCapabilities.ExtestDrive),
             new("flash.erase_onfi_nand", "Erase blocks (block, count) of 8-bit parallel ONFI NAND after checking bad-block markers (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
             new("flash.program_onfi_nand", "Erase touched blocks (optional), program and readback-verify raw data (hexData or workspace path) in 8-bit parallel ONFI NAND (requires ExtestDrive and FlashWrite).", JtagCapabilities.ExtestDrive | JtagCapabilities.FlashWrite),
@@ -604,15 +604,18 @@ public sealed class JtagCommandRegistry
 
     /// <summary>
     /// Erases block (optional), programs a page, and readback-verifies bytes in SPI NAND flash.
+    /// Refuses a write-protected part unless <paramref name="unlock"/> is set, and a block marked bad unless <paramref name="ignoreBadBlocks"/> is set.
     /// Requires both <see cref="JtagCapabilities.ExtestDrive"/> and <see cref="JtagCapabilities.FlashWrite"/>.
     /// <satisfies id="JF-DEV-002"/>
+    /// <satisfies id="JF-DEV-006"/>
     /// <satisfies id="JF-MCP-001"/>
     /// </summary>
     public async ValueTask<Result<SpiNandProgramReport, JtagError>> ProgramSpiNandPageAsync(
-        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, bool unlock = false, bool ignoreBadBlocks = false,
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
         await RunAsync("flash.program_nand", () => WithDeviceAsync("spiNand", m => m.SpiNand, faultSpecs, async (link, chip) =>
             OpenSpi(link, chip.Pins, chip.Holds).TryGetValue(out BsdlSpiBus? bus, out JtagError? busErr)
-                ? await SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, pageAddress, columnAddress, data, eraseBlock, cancellationToken).ConfigureAwait(false)
+                ? await SpiNandProgrammer.ProgramPageAndVerifyAsync(bus, pageAddress, columnAddress, data, eraseBlock, unlock, ignoreBadBlocks, cancellationToken).ConfigureAwait(false)
                 : busErr, cancellationToken)).ConfigureAwait(false);
 
     /// <summary>
@@ -884,7 +887,8 @@ public sealed class JtagCommandRegistry
                 if (!TryParseHexBytes(hexStr).TryGetValue(out byte[]? payload, out JtagError? hexErr)) return hexErr;
                 bool erase = !args.TryGetValue("erase", out string? eraseStr) || !eraseStr.Equals("false", StringComparison.OrdinalIgnoreCase);
                 args.TryGetValue("fault", out string? fault);
-                return ToJson(await ProgramSpiNandPageAsync(page, col, payload, erase, fault, cancellationToken).ConfigureAwait(false));
+                return ToJson(await ProgramSpiNandPageAsync(page, col, payload, erase,
+                    Flag(args, "unlock"), Flag(args, "ignoreBadBlocks"), fault, cancellationToken).ConfigureAwait(false));
             }
 
             case "flash.read_onfi_nand":

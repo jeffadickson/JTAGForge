@@ -78,6 +78,7 @@ global record SpiNandProgramSummary
     bytesProgrammed: integer
     blockErased: boolean
     verified: boolean
+    unlocked: boolean
 end
 
 global record BoardChip
@@ -160,7 +161,7 @@ global record CameoSpiBus
     read_nor: function(address: integer, length: integer): Result<List<integer>, JtagErrorInfo>
     program_nor: function(address: integer, dataBytes: List<integer> | {integer}, eraseSectors?: boolean): Result<SpiNorProgramSummary, JtagErrorInfo>
     read_nand_page: function(pageAddress: integer, columnAddress: integer, length: integer): Result<List<integer>, JtagErrorInfo>
-    program_nand_page: function(pageAddress: integer, columnAddress: integer, dataBytes: List<integer> | {integer}, eraseBlock?: boolean): Result<SpiNandProgramSummary, JtagErrorInfo>
+    program_nand_page: function(pageAddress: integer, columnAddress: integer, dataBytes: List<integer> | {integer}, eraseBlock?: boolean, unlock?: boolean, ignoreBadBlocks?: boolean): Result<SpiNandProgramSummary, JtagErrorInfo>
 end
 
 global record CameoNand8Bus

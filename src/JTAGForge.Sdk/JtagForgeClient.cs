@@ -159,8 +159,9 @@ public sealed class JtagForgeClient
 
     /// <summary>Erases block (optional), programs a page, and verifies SPI NAND flash (requires ExtestDrive and FlashWrite).</summary>
     public ValueTask<Result<SpiNandProgramReport, JtagError>> ProgramSpiNandPageAsync(
-        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
-        registry.ProgramSpiNandPageAsync(pageAddress, columnAddress, data, eraseBlock, faultSpecs, cancellationToken);
+        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, bool unlock = false, bool ignoreBadBlocks = false,
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ProgramSpiNandPageAsync(pageAddress, columnAddress, data, eraseBlock, unlock, ignoreBadBlocks, faultSpecs, cancellationToken);
 
     /// <summary>Reads raw bytes from parallel ONFI NAND (requires ExtestDrive).</summary>
     public ValueTask<Result<OnfiNandReadReport, JtagError>> ReadOnfiNandAsync(
