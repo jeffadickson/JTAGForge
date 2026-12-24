@@ -1,0 +1,39 @@
+// Microchip MCP4921 12-bit SPI DAC driver (also MCP4901 and MCP4911, whose low code bits are ignored).
+//
+// The chip is write-only. Every function here CHANGES THE OUTPUT VOLTAGE, so the copper checks never use this driver; they only
+// keep the chip deselected. Open its bus yourself, naming its select pin, once you know what the output drives:
+//
+//   let dac = create_mcp4921(jtag.spi("DAC_CS_N", "SCK", "MOSI", "MISO").value(), 2.5)
+
+export record Mcp4921 {
+    bus: CameoSpiBus
+    vref: number
+
+    // Sets the output to code / 4096 * vref, or twice that with doubleGain (limited by the supply).
+    fn set_code(code: integer, doubleGain: boolean) -> Result<boolean, JtagErrorInfo> {
+        if code < 0 || code > 4095 {
+            return Result.err({ code = "VALIDATION", message = "The DAC code must be 0 to 4095." })
+        }
+        var gain = 0x30
+        if doubleGain {
+            gain = 0x10
+        }
+        return self.bus.transfer({ gain | (code >> 8), code & 0xFF }).map((_) => true)
+    }
+
+    fn set_volts(volts: number) -> Result<boolean, JtagErrorInfo> {
+        if volts < 0 || volts >= self.vref {
+            return Result.err({ code = "VALIDATION", message = "The voltage must be at least 0 and below vref." })
+        }
+        return self.set_code(math.min(4095, math.floor(volts / self.vref * 4096 + 0.5)), false)
+    }
+
+    // Turns the output off, leaving it at high impedance.
+    fn shut_down() -> Result<boolean, JtagErrorInfo> {
+        return self.bus.transfer({ 0x20, 0x00 }).map((_) => true)
+    }
+}
+
+export fn create_mcp4921(bus: CameoSpiBus, vref: number) -> Mcp4921 {
+    return Mcp4921 { bus = bus, vref = vref }
+}

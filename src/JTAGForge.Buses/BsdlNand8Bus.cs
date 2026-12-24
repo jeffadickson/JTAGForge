@@ -11,7 +11,7 @@ namespace JTAGForge.Buses;
 /// </summary>
 public sealed class BsdlNand8Bus : INand8Bus
 {
-    private const int MaxReadBytes = 1 << 14;
+    private const int MaxTransferBytes = 1 << 14;
 
     private readonly BusFrames frames;
     private readonly Nand8PinMap pins;
@@ -24,12 +24,13 @@ public sealed class BsdlNand8Bus : INand8Bus
 
     /// <summary>Creates a bus after checking that every pin exists on the scanned device.</summary>
     public static Result<BsdlNand8Bus, JtagError> Create(
-        JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, Nand8PinMap pins, PinSafetyPolicy policy)
+        JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, Nand8PinMap pins, PinSafetyPolicy policy,
+        IReadOnlyDictionary<string, bool>? holds = null)
     {
         ArgumentNullException.ThrowIfNull(pins);
         if (!pins.Validate().TryGetValue(out Nand8PinMap? valid, out JtagError? pinMapError))
             return pinMapError;
-        if (!BusFrames.Create(session, chain, tapIndex, policy).TryGetValue(out BusFrames? f, out JtagError? error))
+        if (!BusFrames.Create(session, chain, tapIndex, policy, holds).TryGetValue(out BusFrames? f, out JtagError? error))
             return error;
         if (f.RequirePins([valid.CeN, valid.Cle, valid.Ale, valid.WeN, valid.ReN, valid.RbN, .. valid.Io]).TryGetError(out JtagError? pinError))
             return pinError;
@@ -118,8 +119,8 @@ public sealed class BsdlNand8Bus : INand8Bus
     public async ValueTask<Result<byte[], JtagError>> ReadBytesAsync(int count, CancellationToken cancellationToken)
     {
         using var stage = Log.Stage("bus.nand.read");
-        if (count is < 1 or > MaxReadBytes)
-            return new JtagError.Validation("count", $"Read 1 to {MaxReadBytes} bytes.");
+        if (count is < 1 or > MaxTransferBytes)
+            return new JtagError.Validation("count", $"Read 1 to {MaxTransferBytes} bytes.");
 
         var list = new List<byte[]>();
         var samples = new List<int>();
@@ -148,6 +149,25 @@ public sealed class BsdlNand8Bus : INand8Bus
         }
 
         return data;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result<Unit, JtagError>> WriteBytesAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+    {
+        using var stage = Log.Stage("bus.nand.write");
+        if (data.Length is < 1 or > MaxTransferBytes)
+            return new JtagError.Validation("data", $"Write 1 to {MaxTransferBytes} bytes.");
+
+        var list = new List<byte[]>((data.Length * 2) + 1);
+        foreach (byte b in data.Span)
+        {
+            if (Append(list, Cycle(false, false, false, false, true, b)) is { } e1) return e1;
+            if (Append(list, Cycle(false, false, false, true, true, b)) is { } e2) return e2; // WE# rising edge latches the data
+        }
+
+        if (Append(list, Cycle(false, false, false, true, true, null)) is { } e3)
+            return e3;
+        return await RunDiscardAsync(list, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

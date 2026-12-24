@@ -99,6 +99,26 @@ public sealed class JtagForgeClient
         string? faultSpecs = null, CancellationToken cancellationToken = default) =>
         registry.ScanI2cAsync(faultSpecs, cancellationToken);
 
+    /// <summary>Checks the copper to every described chip without changing stored data or outputs (requires ExtestDrive).</summary>
+    public ValueTask<Result<CopperCheckReport, JtagError>> CheckAllChipsAsync(
+        string? chip = null, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.CheckAllChipsAsync(chip, faultSpecs, cancellationToken);
+
+    /// <summary>Reads an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM (requires ExtestDrive).</summary>
+    public ValueTask<Result<MemoryReadReport, JtagError>> ReadMemoryAsync(
+        string chip, uint address, int length, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ReadMemoryAsync(chip, address, length, faultSpecs, cancellationToken);
+
+    /// <summary>Writes and verifies an SPI, I2C or parallel SRAM, FRAM, MRAM or EEPROM (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<MemoryWriteReport, JtagError>> WriteMemoryAsync(
+        string chip, uint address, byte[] data, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.WriteMemoryAsync(chip, address, data, faultSpecs, cancellationToken);
+
+    /// <summary>Pattern-tests part of a memory, then restores its contents (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<MemoryTestReport, JtagError>> TestMemoryAsync(
+        string chip, uint address = 0, int length = 32, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.TestMemoryAsync(chip, address, length, faultSpecs, cancellationToken);
+
     /// <summary>Runs interconnect ATPG, diagnoses faults, and optionally exports SVF.</summary>
     public ValueTask<Result<AtpgRunCommandResult, JtagError>> RunInterconnectAtpgAsync(
         InterconnectAlgorithm algorithm = InterconnectAlgorithm.TrueComplement,
@@ -139,6 +159,23 @@ public sealed class JtagForgeClient
 
     /// <summary>Erases block (optional), programs a page, and verifies SPI NAND flash (requires ExtestDrive and FlashWrite).</summary>
     public ValueTask<Result<SpiNandProgramReport, JtagError>> ProgramSpiNandPageAsync(
-        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
-        registry.ProgramSpiNandPageAsync(pageAddress, columnAddress, data, eraseBlock, faultSpecs, cancellationToken);
+        uint pageAddress, ushort columnAddress, byte[] data, bool eraseBlock = true, bool unlock = false, bool ignoreBadBlocks = false,
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ProgramSpiNandPageAsync(pageAddress, columnAddress, data, eraseBlock, unlock, ignoreBadBlocks, faultSpecs, cancellationToken);
+
+    /// <summary>Reads raw bytes from parallel ONFI NAND (requires ExtestDrive).</summary>
+    public ValueTask<Result<OnfiNandReadReport, JtagError>> ReadOnfiNandAsync(
+        long page, int column, int length, bool includeSpare = false, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ReadOnfiNandAsync(page, column, length, includeSpare, faultSpecs, cancellationToken);
+
+    /// <summary>Erases parallel ONFI NAND blocks (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<OnfiNandEraseReport, JtagError>> EraseOnfiNandAsync(
+        long firstBlock, int count = 1, bool ignoreBadBlocks = false, string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.EraseOnfiNandAsync(firstBlock, count, ignoreBadBlocks, faultSpecs, cancellationToken);
+
+    /// <summary>Erases (optional), programs, and verifies parallel ONFI NAND (requires ExtestDrive and FlashWrite).</summary>
+    public ValueTask<Result<OnfiNandProgramReport, JtagError>> ProgramOnfiNandAsync(
+        long page, int column, byte[] data, bool includeSpare = false, bool eraseBlocks = true, bool ignoreBadBlocks = false,
+        string? faultSpecs = null, CancellationToken cancellationToken = default) =>
+        registry.ProgramOnfiNandAsync(page, column, data, includeSpare, eraseBlocks, ignoreBadBlocks, faultSpecs, cancellationToken);
 }

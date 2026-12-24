@@ -1,0 +1,106 @@
+// Microchip MCP4725 12-bit I2C DAC driver.
+//
+// read_state is harmless. set_code, set_volts, power_down and save CHANGE THE OUTPUT VOLTAGE.
+//
+//   let dac = create_mcp4725(jtag.chip_i2c().value(), 0x60, 3.3)
+
+export record Mcp4725State {
+    code: integer       // present output code
+    savedCode: integer  // code loaded at power-up
+    powerDown: integer  // 0 normal; 1, 2, 3 output off with 1k, 100k, 500k to ground
+    ready: boolean      // false while saving
+}
+
+export record Mcp4725 {
+    bus: CameoI2cBus
+    address: integer
+    vdd: number
+
+    // True when the chip acknowledges its address.
+    fn present() -> Result<boolean, JtagErrorInfo> {
+        return self.bus.probe(self.address)
+    }
+
+    // Reads the output and saved settings without changing them.
+    fn read_state() -> Result<Mcp4725State, JtagErrorInfo> {
+        let raw = self.bus.write_read(self.address, {}, 5)
+        if raw.isErr() {
+            return Result.err(raw.issue())
+        }
+        let b = raw.value()
+        return Result.ok(Mcp4725State {
+            code = (b[1] << 4) | (b[2] >> 4),
+            savedCode = ((b[3] & 0x0F) << 8) | b[4],
+            powerDown = (b[0] >> 1) & 0x03,
+            ready = (b[0] & 0x80) != 0
+        })
+    }
+
+    fn send(powerDown: integer, code: integer) -> Result<boolean, JtagErrorInfo> {
+        if code < 0 || code > 4095 || powerDown < 0 || powerDown > 3 {
+            return Result.err({ code = "VALIDATION", message = "The DAC code must be 0 to 4095 and the power-down mode 0 to 3." })
+        }
+        let sent = self.bus.write_read(self.address, { (powerDown << 4) | (code >> 8), code & 0xFF }, 0)
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        let after = self.read_state()
+        if after.isErr() {
+            return Result.err(after.issue())
+        }
+        if after.value().code != code || after.value().powerDown != powerDown {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "The DAC did not take the new setting." })
+        }
+        return Result.ok(true)
+    }
+
+    // Sets the output to code / 4096 * vdd.
+    fn set_code(code: integer) -> Result<boolean, JtagErrorInfo> {
+        return self.send(0, code)
+    }
+
+    fn set_volts(volts: number) -> Result<boolean, JtagErrorInfo> {
+        if volts < 0 || volts > self.vdd {
+            return Result.err({ code = "VALIDATION", message = "The voltage must be between 0 and vdd." })
+        }
+        return self.set_code(math.min(4095, math.floor(volts / self.vdd * 4096 + 0.5)))
+    }
+
+    // Turns the output off with 1k (1), 100k (2) or 500k (3) to ground.
+    fn power_down(mode: integer) -> Result<boolean, JtagErrorInfo> {
+        return self.send(mode, 0)
+    }
+
+    // Sets the output and stores the code as the power-up value.
+    fn save(code: integer) -> Result<boolean, JtagErrorInfo> {
+        if code < 0 || code > 4095 {
+            return Result.err({ code = "VALIDATION", message = "The DAC code must be 0 to 4095." })
+        }
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let sent = self.bus.write_read(self.address, { 0x60, code >> 4, (code & 0x0F) << 4 }, 0)
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        for tries = 1, 100 {
+            let state = self.read_state()
+            if state.isErr() {
+                return Result.err(state.issue())
+            }
+            if state.value().ready {
+                if state.value().savedCode != code {
+                    return Result.err({ code = "DEVICE_MISMATCH", message = "The DAC did not store the new code." })
+                }
+                return Result.ok(true)
+            }
+            jtag.sleep(1.0)
+        }
+        return Result.err({ code = "OUTCOME_UNKNOWN", message = "The DAC is still saving. Read its state before trying again." })
+    }
+}
+
+export fn create_mcp4725(bus: CameoI2cBus, address: integer, vdd: number) -> Mcp4725 {
+    return Mcp4725 { bus = bus, address = address, vdd = vdd }
+}

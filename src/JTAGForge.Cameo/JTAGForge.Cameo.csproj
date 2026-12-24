@@ -18,6 +18,9 @@
     <ProjectReference Include="$(RailwayForgeAnalyzersProject)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="JTAGForge.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Prelude\jtag.d.tl" LogicalName="jtag.d.tl" />
     <None Include="..\..\chips\*.cameo" Link="chips\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

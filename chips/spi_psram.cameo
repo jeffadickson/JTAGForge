@@ -1,0 +1,40 @@
+// SPI PSRAM driver (APS6404L, ESP-PSRAM64 and compatible).
+//
+// Only identification is possible. PSRAM cannot refresh while it is selected, and a boundary-scan access keeps it selected far
+// longer than the few microseconds it allows, so there are deliberately no read or write functions.
+
+export record SpiPsram {
+    bus: CameoSpiBus
+    mem: CameoChipMemory
+
+    // Reads the ID, which proves all four lines.
+    fn check() -> Result<ChipCheck, JtagErrorInfo> {
+        return self.mem.check()
+    }
+
+    // Manufacturer, known-good-die mark, then the 48-bit extended ID.
+    fn read_id() -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.transfer({ 0x9F, 0, 0, 0 }, 8)
+    }
+
+    // Software reset back to plain SPI. The contents are not preserved.
+    fn reset() -> Result<boolean, JtagErrorInfo> {
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let enabled = self.bus.transfer({ 0x66 })
+        if enabled.isErr() {
+            return Result.err(enabled.issue())
+        }
+        return self.bus.transfer({ 0x99 }).map((_) => true)
+    }
+}
+
+export fn create_spi_psram(bus: CameoSpiBus) -> Result<SpiPsram, JtagErrorInfo> {
+    let opened = bus.memory("spiPsram", 8388608)
+    if opened.isErr() {
+        return Result.err(opened.issue())
+    }
+    return Result.ok(SpiPsram { bus = bus, mem = opened.value() })
+}

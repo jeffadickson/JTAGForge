@@ -91,6 +91,9 @@ public interface INand8Bus
     /// <summary>Reads <paramref name="count"/> data bytes.</summary>
     ValueTask<Result<byte[], JtagError>> ReadBytesAsync(int count, CancellationToken cancellationToken);
 
+    /// <summary>Writes data bytes (after a program command and its address cycles).</summary>
+    ValueTask<Result<Unit, JtagError>> WriteBytesAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken);
+
     /// <summary>Deasserts chip enable and releases the bus.</summary>
     ValueTask<Result<Unit, JtagError>> DeassertCeAsync(CancellationToken cancellationToken);
 }

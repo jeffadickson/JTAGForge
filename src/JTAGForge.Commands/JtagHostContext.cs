@@ -52,6 +52,9 @@ public sealed record class JtagHostContext(
     /// <summary>Optional virtual copper-bench factory (only configured on simulated copper-bench hosts).</summary>
     public Func<IReadOnlyList<BoardFault>, Result<VirtualPcbBoard, JtagError>>? CopperBenchFactory { get; init; }
 
+    /// <summary>External chips described by the board file, used by <c>copper.*</c> and <c>flash.*</c> on a real probe.</summary>
+    public CopperDeviceMap? Devices { get; init; }
+
     /// <summary>Optional virtual 2-TAP interconnect-bench factory (only configured on simulated interconnect-bench hosts).</summary>
     public Func<IReadOnlyList<BoardFault>, Result<VirtualInterconnectBoard, JtagError>>? InterconnectBenchFactory { get; init; }
 
@@ -166,6 +169,11 @@ public sealed record class JtagHostContext(
         IReadOnlyDictionary<string, string> aliases = boardDef?.PinAliases
             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        CopperDeviceMap? devices = null;
+        if (boardDef?.Devices is { } declared
+            && !CopperDeviceMap.FromBoard(declared, aliases, policy, bsdlModel).TryGetValue(out devices, out JtagError? devicesErr))
+            return devicesErr;
+
         uint expectedId = ParseHexIdCode(boardDef?.ExpectedIdCodeHex);
         string refDes = boardDef?.TargetRefDes ?? "U1";
         IReadOnlyList<ChainTap> chain = bsdlModel is not null
@@ -179,6 +187,7 @@ public sealed record class JtagHostContext(
             Chain = chain,
             Catalog = catalog,
             PinAliases = aliases,
+            Devices = devices,
             ClockHz = effectiveClock,
         };
     }
@@ -246,6 +255,14 @@ public sealed record class PinSampleResult(int Tap, string Entity, IReadOnlyDict
 /// <param name="Report">SPI NOR copper verification report.</param>
 /// <param name="Waveform">Exported FST waveform summary when <c>fstPath</c> was requested, otherwise null.</param>
 public sealed record class SpiNorCopperCommandResult(SpiNorCopperReport Report, FstExportSummary? Waveform);
+
+/// <summary>Result of <c>copper.check_all</c>.</summary>
+/// <param name="Passed">Chips that answered correctly.</param>
+/// <param name="Failed">Chips that did not answer, or answered wrongly.</param>
+/// <param name="Inconclusive">Chips whose answer could also come from a stuck line.</param>
+/// <param name="NotTested">Chips that were only kept deselected.</param>
+/// <param name="Chips">Result per chip.</param>
+public sealed record class CopperCheckReport(int Passed, int Failed, int Inconclusive, int NotTested, IReadOnlyList<ChipIntegrityResult> Chips);
 
 /// <summary>Result of <c>atpg.run</c>, including optional exported SVF file metadata.</summary>
 /// <param name="Report">Interconnect ATPG execution and fault diagnosis report.</param>

@@ -21,9 +21,11 @@ internal sealed class BusFrames
     private readonly JtagChainSession session;
     private readonly IReadOnlyList<ChainTap> chain;
     private readonly int tapIndex;
+    private readonly (string Pin, PinLevel Level)[] holds;
 
-    private BusFrames(BsdlCellGraph graph, PinSafetyPolicy policy, JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex)
+    private BusFrames(BsdlCellGraph graph, PinSafetyPolicy policy, JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, (string, PinLevel)[] holds)
     {
+        this.holds = holds;
         this.graph = graph;
         this.policy = policy;
         this.session = session;
@@ -31,8 +33,10 @@ internal sealed class BusFrames
         this.tapIndex = tapIndex;
     }
 
+    /// <summary>Creates a frame builder. <paramref name="holds"/> are pins driven to a constant level in every frame (for example WP#).</summary>
     public static Result<BusFrames, JtagError> Create(
-        JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, PinSafetyPolicy policy)
+        JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, PinSafetyPolicy policy,
+        IReadOnlyDictionary<string, bool>? holds = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(chain);
@@ -41,7 +45,11 @@ internal sealed class BusFrames
             return new JtagError.Validation("tapIndex", $"Tap index {tapIndex} is outside 0..{chain.Count - 1}.");
         if (chain[tapIndex].Model is not { } model)
             return new JtagError.Validation("chain", $"Device '{chain[tapIndex].Name}' has no BSDL model.");
-        return new BusFrames(new BsdlCellGraph(model), policy, session, chain, tapIndex);
+        var frames = new BusFrames(new BsdlCellGraph(model), policy, session, chain, tapIndex,
+            [.. (holds ?? new Dictionary<string, bool>()).Select(h => (h.Key, Level(h.Value)))]);
+
+        // Building one frame proves every held pin exists, can be driven and passes the fence before hardware is touched.
+        return frames.Frame().TryGetError(out JtagError? holdError) ? holdError : frames;
     }
 
     public BsdlCellGraph Graph => graph;
@@ -62,7 +70,7 @@ internal sealed class BusFrames
     public Result<byte[], JtagError> Frame(params (string Pin, PinLevel Level)[] pins)
     {
         byte[] frame = graph.BuildSafeBsrFrame();
-        foreach ((string pin, PinLevel level) in pins)
+        foreach ((string pin, PinLevel level) in holds.Concat(pins))
         {
             Result<Unit, JtagError> applied = level == PinLevel.HiZ
                 ? graph.ApplyPinHiZ(frame, pin)

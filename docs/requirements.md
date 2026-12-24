@@ -45,6 +45,15 @@ The SPI NOR and SPI NAND copper-verification routines shall detect opens, shorts
 r[JF-DEV-003@v1]
 The parallel ONFI NAND copper-verification routine shall verify `CE#`, `CLE`, `ALE`, `WE#`, `RE#`, `R/B#`, and `IO[7:0]` (and `IO[15:8]` for 16-bit parts) using non-destructive Reset (`0xFF`) `R/B#` timing checks, Read ID (`0x90`) / ONFI signature reads, and parameter-page CRC verification.
 
+r[JF-DEV-004@v1]
+The `copper.*` and `flash.*` commands shall run against external chips described in a board file's `devices` section on any supported probe, confirming the scan chain's device count and IDCODEs before driving a pin and resetting the chain afterwards. Parallel 8-bit ONFI NAND shall support raw read, block erase and page program with readback verification, taking geometry from a CRC-valid parameter page, refusing write-protected parts and marked bad blocks before changing the array, and reporting an interrupted or timed-out write as `OutcomeUnknown`.
+
+r[JF-DEV-005@v1]
+`copper.check_all` shall check every chip described in the board file using only operations that change neither stored data nor outputs (IDs, status registers, listed register reads, and setting and clearing a volatile write-enable latch), report pass, fail, inconclusive or not tested per chip, and never report a pass when a stuck line could give the same reading. While any chip is accessed, the chip selects of all other described chips shall be held inactive, and chips that cannot be read back shall never be accessed. SPI SRAM, FRAM, MRAM and EEPROM, I2C SRAM, FRAM and EEPROM, and asynchronous 8-bit and 16-bit parallel SRAM, FRAM and MRAM shall support read, verified write, and a pattern test that restores the original contents.
+
+r[JF-DEV-006@v1]
+SPI NAND page programming shall refuse a write-protected part unless the caller asks for it to be unlocked, refuse a block marked bad unless the caller turns that check off, report the part's own erase and program fail flags, and report a timed-out write as `OutcomeUnknown`. A refusal shall leave the part unchanged. Unlocking shall clear only the block-protect bits and be stated in the report.
+
 ## 4. Interconnect ATPG, Fault Diagnosis & Reverse Engineering
 
 r[JF-ATPG-001@v1]
@@ -63,6 +72,9 @@ JTAGForge shall embed `Cameo-script` 1.0 as `Cameo-JTAG`, exposing strongly type
 
 r[JF-LANG-002@v1]
 `Cameo-JTAG` test suites shall support a strictly deterministic `--hermetic` preflight mode that type-checks, lints, validates `PinSafetyFence` rules, and dry-runs against `JTAGForge.Simulation` with zero host filesystem/network/hardware side effects before physical execution.
+
+r[JF-LANG-003@v1]
+Scripts shall be able to check, open, read and (with `FlashWrite`) write the chips described in the board file. While a script uses any bus on that device, the chip selects of all other described chips shall be held inactive. On a real probe the scan chain shall be confirmed before a script with described chips drives any pin, and shall be reset when the script ends. The shipped `chips/` drivers shall refuse to change stored data without `FlashWrite`, except `at24_eeprom`, which demonstrates raw I2C transfers.
 
 r[JF-SDK-001@v1]
 Every capability exposed to `Cameo-JTAG` (chain discovery, BSDL control, virtual buses, external chip library, ATPG, and simulation) shall be identically callable from C# 15 via `JTAGForge.Sdk` and via stable JSON CLI / MCP commands so users can author tests in Cameo-JTAG, C#, or any external language.

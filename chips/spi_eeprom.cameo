@@ -1,0 +1,92 @@
+// SPI EEPROM driver (25AA, 25LC, AT25 and M95 families, except 512-byte parts).
+// pageBytes is the write page from the datasheet. A smaller power of two also works, only slower.
+//
+//   let rom = create_spi_eeprom(jtag.chip_spi("config").value(), 32768, 64).value()
+
+export record SpiEeprom {
+    bus: CameoSpiBus
+    mem: CameoChipMemory
+
+    // Checks the wiring without changing stored data.
+    fn check() -> Result<ChipCheck, JtagErrorInfo> {
+        return self.mem.check()
+    }
+
+    fn read(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.mem.read(address, length)
+    }
+
+    // Writes, then reads back and compares. Returns the number of bytes written.
+    fn write(address: integer, data: {integer}) -> Result<integer, JtagErrorInfo> {
+        return self.mem.write(address, data)
+    }
+
+    // Tests up to 256 bytes with patterns, then puts the original contents back.
+    fn test(address: integer, length: integer) -> Result<MemoryTestSummary, JtagErrorInfo> {
+        return self.mem.test(address, length)
+    }
+
+    fn read_status() -> Result<integer, JtagErrorInfo> {
+        return self.bus.transfer({ 0x05 }, 1).map((rx) => rx[0])
+    }
+
+    // Level 0 protects nothing, 1 the upper quarter, 2 the upper half and 3 the whole array. The setting survives power-off.
+    fn set_block_protect(level: integer) -> Result<boolean, JtagErrorInfo> {
+        if level < 0 || level > 3 {
+            return Result.err({ code = "VALIDATION", message = "The protection level must be 0 to 3." })
+        }
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let before = self.read_status()
+        if before.isErr() {
+            return Result.err(before.issue())
+        }
+        let wanted = (before.value() & 0xF0) | (level << 2)
+        let enabled = self.bus.transfer({ 0x06 })
+        if enabled.isErr() {
+            return Result.err(enabled.issue())
+        }
+        let written = self.bus.transfer({ 0x01, wanted })
+        if written.isErr() {
+            return Result.err(written.issue())
+        }
+        // The part writes its status register internally for a few milliseconds.
+        var tries = 0
+        while true {
+            let busy = self.read_status()
+            if busy.isErr() {
+                return Result.err(busy.issue())
+            }
+            if (busy.value() & 0x01) == 0 {
+                break
+            }
+            tries = tries + 1
+            if tries > 100 {
+                return Result.err({ code = "DEVICE_MISMATCH", message = "The EEPROM stayed busy after a status write." })
+            }
+            jtag.sleep(1.0)
+        }
+        let after = self.read_status()
+        let disabled = self.bus.transfer({ 0x04 })
+        if after.isErr() {
+            return Result.err(after.issue())
+        }
+        if disabled.isErr() {
+            return Result.err(disabled.issue())
+        }
+        if (after.value() & 0x0C) != (level << 2) {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "The protection bits did not change. Check the WP# pin." })
+        }
+        return Result.ok(true)
+    }
+}
+
+export fn create_spi_eeprom(bus: CameoSpiBus, sizeBytes: integer, pageBytes: integer) -> Result<SpiEeprom, JtagErrorInfo> {
+    let opened = bus.memory("spiEeprom", sizeBytes, pageBytes)
+    if opened.isErr() {
+        return Result.err(opened.issue())
+    }
+    return Result.ok(SpiEeprom { bus = bus, mem = opened.value() })
+}

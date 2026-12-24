@@ -1,0 +1,49 @@
+// Uses one driver per chip on the simulated bench. Writes to every memory, so it needs --enable-flash-write:
+//   jtagforge run examples/chip_drivers.cameo --board copper-bench --enable-extest --enable-flash-write
+// The RAM tests put the original contents back. The flash steps ERASE a block, so choose the addresses before using a real board.
+
+import { create_spi_nor } from "chips/spi_nor_flash"
+import { create_spi_nand } from "chips/spi_nand_flash"
+import { create_onfi_nand } from "chips/onfi_nand"
+import { create_spi_sram } from "chips/spi_sram"
+import { create_spi_fram } from "chips/spi_fram"
+import { create_i2c_eeprom } from "chips/i2c_memory"
+import { create_parallel_sram } from "chips/parallel_memory"
+import { create_adc12s101 } from "chips/adc12s101"
+
+// Records a pass, or the error's own message.
+fn passed<T>(name: string, result: Result<T, JtagErrorInfo>) -> boolean {
+    if result.isErr() {
+        return jtag.assert_true(name, false, result.issue().message)
+    }
+    return jtag.assert_true(name, true)
+}
+
+let sram = create_spi_sram(jtag.chip_spi("sram").value(), 131072).value()
+passed("sram test", sram.test(0, 32))
+
+let fram = create_spi_fram(jtag.chip_spi("fram").value(), 8192).value()
+passed("fram test", fram.test(0, 32))
+
+let eeprom = create_i2c_eeprom(jtag.chip_i2c("eeprom").value(), 0x50, 256, 8).value()
+passed("eeprom test", eeprom.test(0, 16))
+
+let ram = create_parallel_sram(jtag.chip_parallel("parallel").value()).value()
+passed("parallel test", ram.test(0, 16))
+
+let nor = create_spi_nor(jtag.chip_spi("spiNor").value())
+passed("nor erase", nor.erase_sector(0x1000))
+passed("nor program", nor.program_and_verify(0x1000, { 0xCA, 0xFE }, false))
+
+let nand = create_spi_nand(jtag.chip_spi("spiNand").value())
+passed("nand unlock", nand.unlock())
+passed("nand erase", nand.erase_block(1, false))
+passed("nand program", nand.program_page(64, 0, { 0xCA, 0xFE }, false))
+
+let onfi = create_onfi_nand(jtag.chip_nand8().value())
+passed("onfi program", onfi.program(64, 0, { 0xCA, 0xFE }, true))
+
+let adc = create_adc12s101(jtag.chip_spi("adc").value(), 3.3)
+passed("adc read", adc.read_volts())
+
+return "done"

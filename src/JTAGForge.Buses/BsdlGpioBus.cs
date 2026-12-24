@@ -17,13 +17,17 @@ public sealed class BsdlGpioBus : IGpioBus
 
     private BsdlGpioBus(BusFrames frames) => this.frames = frames;
 
-    /// <summary>Creates a GPIO bus bound to <paramref name="tapIndex"/> on <paramref name="chain"/>.</summary>
+    /// <summary>
+    /// Creates a GPIO bus bound to <paramref name="tapIndex"/> on <paramref name="chain"/>. Pins in <paramref name="holds"/> keep
+    /// their level until this bus writes or releases them.
+    /// </summary>
     public static Result<BsdlGpioBus, JtagError> Create(
         JtagChainSession session,
         IReadOnlyList<ChainTap> chain,
         int tapIndex,
-        PinSafetyPolicy policy) =>
-        BusFrames.Create(session, chain, tapIndex, policy).Map(f => new BsdlGpioBus(f));
+        PinSafetyPolicy policy,
+        IReadOnlyDictionary<string, bool>? holds = null) =>
+        BusFrames.Create(session, chain, tapIndex, policy, holds).Map(f => new BsdlGpioBus(f));
 
     /// <inheritdoc />
     public async ValueTask<Result<Unit, JtagError>> WritePinAsync(string pinOrPort, bool high, CancellationToken cancellationToken)
@@ -61,7 +65,7 @@ public sealed class BsdlGpioBus : IGpioBus
         if ((await frames.RunAsync([frame], cancellationToken).ConfigureAwait(false)).TryGetError(out JtagError? runErr))
             return runErr;
 
-        activeDrives.Remove(pinOrPort);
+        activeDrives[pinOrPort] = PinLevel.HiZ; // Kept, so that a held pin stays released too.
         return Unit.Value;
     }
 

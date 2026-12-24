@@ -24,10 +24,11 @@ public sealed class BsdlI2cBus : II2cBus
 
     /// <summary>Creates a bus after checking that SCL and SDA exist on the scanned device.</summary>
     public static Result<BsdlI2cBus, JtagError> Create(
-        JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, I2cPinMap pins, PinSafetyPolicy policy)
+        JtagChainSession session, IReadOnlyList<ChainTap> chain, int tapIndex, I2cPinMap pins, PinSafetyPolicy policy,
+        IReadOnlyDictionary<string, bool>? holds = null)
     {
         ArgumentNullException.ThrowIfNull(pins);
-        if (!BusFrames.Create(session, chain, tapIndex, policy).TryGetValue(out BusFrames? f, out JtagError? error))
+        if (!BusFrames.Create(session, chain, tapIndex, policy, holds).TryGetValue(out BusFrames? f, out JtagError? error))
             return error;
         if (f.RequirePins(pins.Scl, pins.Sda).TryGetError(out JtagError? pinError))
             return pinError;

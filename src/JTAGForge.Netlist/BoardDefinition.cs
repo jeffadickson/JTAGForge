@@ -19,6 +19,7 @@ namespace JTAGForge.Netlist;
 /// <param name="ForbiddenPins">Physical pins that must never be driven in EXTEST (clocks, DDR3, power controls).</param>
 /// <param name="ForbiddenNets">Net names that must never be driven.</param>
 /// <param name="Netlist">Optional board netlist for automatic power/ground/NC safety compilation.</param>
+/// <param name="Devices">Optional external chips reachable by the <c>copper.*</c> and <c>flash.*</c> commands.</param>
 public sealed record class BoardDefinition(
     string Name,
     string Description,
@@ -29,7 +30,8 @@ public sealed record class BoardDefinition(
     IReadOnlyDictionary<string, string> PinAliases,
     IReadOnlyList<string> ForbiddenPins,
     IReadOnlyList<string> ForbiddenNets,
-    BoardNetlist? Netlist = null)
+    BoardNetlist? Netlist = null,
+    BoardDevices? Devices = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

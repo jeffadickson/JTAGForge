@@ -26,6 +26,10 @@ internal static class McpServer
         "copper.verify_spi_nand",
         "copper.verify_onfi_nand",
         "copper.scan_i2c",
+        "copper.check_all",
+        "memory.read",
+        "memory.write",
+        "memory.test",
         "atpg.run",
         "atpg.discover_nets",
         "atpg.buzz",
@@ -34,6 +38,9 @@ internal static class McpServer
         "svf.parse",
         "flash.program_nor",
         "flash.program_nand",
+        "flash.read_onfi_nand",
+        "flash.erase_onfi_nand",
+        "flash.program_onfi_nand",
         "probe.scan",
     ];
 

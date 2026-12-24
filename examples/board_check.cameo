@@ -1,0 +1,21 @@
+// First copper test of a board: checks every chip in the board file without changing stored data or outputs.
+// Run it on the simulated bench:
+//   jtagforge run examples/board_check.cameo --board copper-bench --enable-extest
+// or on your board:
+//   jtagforge run examples/board_check.cameo --probe usb://auto --bsdl part.bsd --board-file board.json --enable-extest
+
+@test("board_copper_check", req = "JF-DEV-005")
+let result = jtag.check_chips()
+if result.isErr() {
+    jtag.assert_true("check_ran", false, result.issue().message)
+    return "ERROR: " .. result.issue().code
+}
+
+let report = result.value()
+for chip in report.chips {
+    // DACs and other chips that cannot be read are only kept deselected.
+    if chip.outcome != "NotTested" {
+        jtag.assert_true(chip.chip, chip.outcome == "Pass", chip.outcome .. ": " .. chip.detail)
+    }
+}
+return $"passed={report.passed} failed={report.failed} inconclusive={report.inconclusive} notTested={report.notTested}"

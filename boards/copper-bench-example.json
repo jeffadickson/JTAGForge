@@ -1,0 +1,50 @@
+{
+  // Template for your own board. Copy it, then replace every pin with the package pins from your schematic.
+  // The pins below match the simulated copper bench (fpga_copper_bench.bsd), not a real product.
+  "name": "copper-bench-example",
+  "description": "Example wiring: SPI NOR, SPI NAND, 8-bit ONFI NAND, I2C, serial and parallel RAM, an ADC and a DAC behind one FPGA.",
+  "defaultProbe": "usb://auto",
+  "defaultClockHz": 6000000,
+  "targetRefDes": "U1",
+  "expectedIdCodeHex": "0x0000081B",
+  "pinAliases": { "nand_ce_n": "A12", "nand_rb_n": "F12" },
+  "forbiddenPins": [ "M1" ],
+  "forbiddenNets": [ "PWR_EN", "GND" ],
+  "devices": {
+    "spiNor": {
+      "cs": "L14", "clk": "L16", "mosi": "K14", "miso": "K15",
+      "expectedId": "EF4016",
+      "expectIdleMisoHigh": true,
+      // Every other chip described here is kept deselected automatically. Use "hold" for other pins, such as WP# or HOLD#,
+      // or for the select of a chip you have not described.
+      "hold": { "L15": "high" }
+    },
+    "spiNand": {
+      "cs": "L15", "clk": "L16", "mosi": "K14", "miso": "K15",
+      "expectedId": "EFAA",
+      "hold": { "L14": "high" }
+    },
+    "onfiNand": {
+      "ce": "nand_ce_n", "cle": "B12", "ale": "C12", "we": "D12", "re": "E12", "rb": "nand_rb_n",
+      // IO0 first. Check the BSDL: a port declared (7 downto 0) lists its pins with bit 7 first.
+      "io": [ "H4", "H3", "H2", "H1", "G4", "G3", "G2", "G1" ],
+      "expectedId": "2CF1"
+      // If WP# is wired to the FPGA, add: "hold": { "<pin>": "high" }
+    },
+    "i2c": { "scl": "J1", "sda": "J2", "expectedAddresses": [ "0x50" ] },
+    "chips": [
+      { "name": "sram", "kind": "spiSram", "cs": "T1", "clk": "L16", "mosi": "K14", "miso": "K15", "sizeBytes": 131072 },
+      { "name": "fram", "kind": "spiFram", "cs": "T2", "clk": "L16", "mosi": "K14", "miso": "K15", "sizeBytes": 8192 },
+      // An ADC that only sends: each 16-bit answer starts with four zeros.
+      { "name": "adc", "kind": "spi", "mode": 3, "cs": "R1", "clk": "R2", "miso": "R3",
+        "checks": [ { "name": "conversion", "read": 2, "expect": "0000", "mask": "F000" } ] },
+      { "name": "eeprom", "kind": "i2cEeprom", "address": "0x50", "sizeBytes": 256, "checks": [ { "name": "byte 0", "send": "00", "read": 1 } ] },
+      // Parallel SRAM, FRAM or MRAM, 8 or 16 data pins. A0 and D0 first. Hold byte enables low on 16-bit parts.
+      { "name": "parallel", "kind": "parallelSram", "cs": "V1", "oe": "V2", "we": "V3", "sizeBytes": 256,
+        "addressPins": [ "U8", "U7", "U6", "U5", "U4", "U3", "U2", "U1" ],
+        "dataPins": [ "H4", "H3", "H2", "H1", "G4", "G3", "G2", "G1" ] },
+      // A write-only DAC cannot be tested without changing its output, so it is only kept deselected.
+      { "name": "dac", "kind": "keepDeselected", "cs": "T3" }
+    ]
+  }
+}

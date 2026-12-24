@@ -28,7 +28,8 @@ public static class SpiNorProgrammer
     private const int MaxTransferBytes = 65536;
     private const int SectorSize = 4096;
     private const int PageSize = 256;
-    private const int MaxWipPolls = 64;
+    private const int MinWipPolls = 64;
+    private static readonly TimeSpan BusyTimeout = TimeSpan.FromSeconds(3);
 
     /// <summary>Reads <paramref name="length"/> bytes starting at 24-bit <paramref name="address"/> using <c>0x03</c>.</summary>
     public static async ValueTask<Result<byte[], JtagError>> ReadAsync(
@@ -136,7 +137,8 @@ public static class SpiNorProgrammer
 
     private static async ValueTask<Result<Unit, JtagError>> WaitReadyAsync(ISpiBus bus, CancellationToken ct)
     {
-        for (int i = 0; i < MaxWipPolls; i++)
+        var deadline = new BusyDeadline(MinWipPolls, BusyTimeout);
+        while (deadline.TryPoll())
         {
             Result<byte[], JtagError> res = await bus.TransferAsync(new byte[] { 0x05 }, 1, ct).ConfigureAwait(false);
             if (!res.TryGetValue(out byte[]? sr, out JtagError? err))
@@ -145,6 +147,6 @@ public static class SpiNorProgrammer
                 return Unit.Value;
         }
 
-        return new JtagError.DeviceMismatch("WIP=0", "WIP=1", "SPI NOR stayed busy (WIP=1) after maximum status polls.");
+        return new JtagError.DeviceMismatch("WIP=0", "WIP=1", "SPI NOR stayed busy (WIP=1) past the erase/program time limit.");
     }
 }

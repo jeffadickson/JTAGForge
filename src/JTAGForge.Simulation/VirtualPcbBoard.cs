@@ -20,10 +20,18 @@ public sealed class VirtualPcbBoard
     private static readonly string[] PullUpNets =
     [
         "CS_N", "NAND_CS_N", "MISO", "NAND_CE_N", "NAND_WE_N", "NAND_RE_N", "NAND_RB_N", "I2C_SCL", "I2C_SDA", "ADC_CS_N", "ADC_SCLK",
+        "SRAM_CS_N", "FRAM_CS_N", "MEM_CE_N", "MEM_OE_N", "MEM_WE_N", // DAC_CS_N floats on purpose: only an explicit hold keeps the DAC deselected.
     ];
+
+    /// <summary>Size of the virtual SPI SRAM.</summary>
+    public const int SramBytes = 128 * 1024;
+
+    /// <summary>Size of the virtual SPI FRAM.</summary>
+    public const int FramBytes = 8 * 1024;
 
     private readonly SimulatedBsdlTap fpga;
     private readonly List<IVirtualChip> chips;
+    private readonly VirtualSpiDac dac;
     private readonly HashSet<string> open = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, bool> stuck = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string A, string B)> bridges = [];
@@ -54,6 +62,11 @@ public sealed class VirtualPcbBoard
         I2cPins = new I2cPinMap("I2C_SCL", "I2C_SDA");
         AdcPins = new SpiPinMap("ADC_CS_N", "ADC_SCLK", null, "ADC_SDATA", SpiMode.Mode3);
 
+        SramPins = new SpiPinMap("SRAM_CS_N", "SCK", "MOSI", "MISO");
+        FramPins = new SpiPinMap("FRAM_CS_N", "SCK", "MOSI", "MISO");
+        ParallelPins = new ParallelPinMap("MEM_CE_N", "MEM_OE_N", "MEM_WE_N", [.. Enumerable.Range(0, 8).Select(i => $"MEM_A({i})")], OnfiPins.Io);
+        dac = new VirtualSpiDac(DacSelect, "SCK");
+
         chips =
         [
             new VirtualSpiNorChip(NorPins.ChipSelectN, NorPins.Clock, NorPins.Mosi!, NorPins.Miso),
@@ -61,6 +74,10 @@ public sealed class VirtualPcbBoard
             new VirtualOnfiNand8Chip(OnfiPins.CeN, OnfiPins.Cle, OnfiPins.Ale, OnfiPins.WeN, OnfiPins.ReN, OnfiPins.RbN, OnfiPins.Io),
             new VirtualI2cDevice(I2cPins.Scl, I2cPins.Sda, 0x50),
             new VirtualAdc12S101Chip(AdcPins.ChipSelectN, AdcPins.Clock, AdcPins.Miso, AdcSampleCode),
+            new VirtualSpiSramChip(SramPins.ChipSelectN, SramPins.Clock, SramPins.Mosi!, SramPins.Miso, SramBytes),
+            new VirtualSpiFramChip(FramPins.ChipSelectN, FramPins.Clock, FramPins.Mosi!, FramPins.Miso, FramBytes),
+            new VirtualParallelMemoryChip(ParallelPins),
+            dac,
         ];
 
         Transport.ConnectLoopback(fpga, "LOOP_A", fpga, "LOOP_B");
@@ -97,6 +114,21 @@ public sealed class VirtualPcbBoard
 
     /// <summary>3-wire SPI Mode 3 pins of the virtual TI ADC12S101.</summary>
     public SpiPinMap AdcPins { get; }
+
+    /// <summary>Pins of the SPI SRAM (shares SCK, MOSI and MISO with the NOR).</summary>
+    public SpiPinMap SramPins { get; }
+
+    /// <summary>Pins of the SPI FRAM (shares SCK, MOSI and MISO with the NOR).</summary>
+    public SpiPinMap FramPins { get; }
+
+    /// <summary>Pins of the 256-byte parallel memory (shares its data pins with the ONFI NAND).</summary>
+    public ParallelPinMap ParallelPins { get; }
+
+    /// <summary>Chip select of the write-only SPI DAC on the shared bus.</summary>
+    public string DacSelect => "DAC_CS_N";
+
+    /// <summary>Clock edges the DAC took while selected. Any value above zero means its output could have changed.</summary>
+    public int DacClocksWhileSelected => dac.ClocksWhileSelected;
 
     /// <summary>12-bit sample code served by the virtual ADC12S101 (default <c>0x0A5C</c> = 2652).</summary>
     public ushort AdcSampleCode { get; }

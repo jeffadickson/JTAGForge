@@ -135,7 +135,7 @@ public class Phase6HardwareAndTangDockTests
     }
 
     /// <summary>Minimal in-process XVC 1.0 TCP server bridging shift: frames onto a SimulatedBsdlTap transport.</summary>
-    private sealed class LoopbackXvcServer : IDisposable
+    internal sealed class LoopbackXvcServer : IDisposable
     {
         private readonly BoundaryScanSimulatedTransport backend;
         private readonly TcpListener listener;

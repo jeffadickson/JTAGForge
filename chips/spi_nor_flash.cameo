@@ -1,18 +1,170 @@
-// Pure Cameo-JTAG wrapper for JEDEC SPI NOR flash (copper check, read, and FlashWrite-gated programming).
+// JEDEC SPI NOR flash driver: copper check, read, erase, program, status registers and power-down.
+// Status registers 2 and 3 and the unique ID follow the common W25Q command set; check the datasheet of other parts.
+//
+//   let flash = create_spi_nor(jtag.chip_spi("spiNor").value())
 
 export record SpiNorFlash {
     bus: CameoSpiBus
 
+    // Checks the wiring by ID, status and SFDP. Pass -1 for an ID byte that may have any value.
     fn verify_copper(mfg: integer, memType: integer, cap: integer) -> Result<SpiNorReport, JtagErrorInfo> {
         return self.bus.verify_nor(mfg, memType, cap, true, true)
+    }
+
+    fn read_id() -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.transfer({ 0x9F }, 3)
+    }
+
+    fn read_unique_id() -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.transfer({ 0x4B, 0, 0, 0, 0 }, 8)
+    }
+
+    fn read_sfdp(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.transfer({ 0x5A, (address >> 16) & 0xFF, (address >> 8) & 0xFF, address & 0xFF, 0 }, length)
     }
 
     fn read_bytes(address: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
         return self.bus.read_nor(address, length)
     }
 
+    // Programs and reads back. With eraseSectors, every 4 KiB sector the data touches is erased first, including its other bytes.
     fn program_and_verify(address: integer, data: {integer}, eraseSectors: boolean) -> Result<SpiNorProgramSummary, JtagErrorInfo> {
         return self.bus.program_nor(address, data, eraseSectors)
+    }
+
+    // Status register 1, 2 or 3.
+    fn read_status(register: integer) -> Result<integer, JtagErrorInfo> {
+        let opcode = match register {
+            1 => 0x05,
+            2 => 0x35,
+            3 => 0x15,
+            _ => -1
+        }
+        if opcode < 0 {
+            return Result.err({ code = "VALIDATION", message = "The status register must be 1, 2 or 3." })
+        }
+        return self.bus.transfer({ opcode }, 1).map((rx) => rx[0])
+    }
+
+    fn wait_ready(timeoutMs: integer) -> Result<boolean, JtagErrorInfo> {
+        var waited = 0
+        while true {
+            let status = self.read_status(1)
+            if status.isErr() {
+                return Result.err(status.issue())
+            }
+            if (status.value() & 0x01) == 0 {
+                return Result.ok(true)
+            }
+            if waited >= timeoutMs {
+                return Result.err({ code = "OUTCOME_UNKNOWN", message = "The flash is still busy. Wait and read it back before writing again." })
+            }
+            // Short waits first, so that quick operations finish quickly and a chip erase needs few polls.
+            let delay = math.min(500, math.max(1, waited ~/ 4))
+            jtag.sleep(delay)
+            waited = waited + delay
+        }
+    }
+
+    // Sends one command that needs write enable, then waits for it to finish.
+    fn write_command(command: {integer}, timeoutMs: integer) -> Result<boolean, JtagErrorInfo> {
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let ready = self.wait_ready(0)
+        if ready.isErr() {
+            return ready
+        }
+        let enabled = self.bus.transfer({ 0x06 })
+        if enabled.isErr() {
+            return Result.err(enabled.issue())
+        }
+        let latch = self.read_status(1)
+        if latch.isErr() {
+            return Result.err(latch.issue())
+        }
+        if (latch.value() & 0x03) != 0x02 {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "The flash did not accept write enable, so nothing was changed." })
+        }
+        let sent = self.bus.transfer(command)
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        return self.wait_ready(timeoutMs)
+    }
+
+    // The part may ignore or mask bits, so read the register back if the exact value matters.
+    fn write_status(register: integer, value: integer) -> Result<boolean, JtagErrorInfo> {
+        let opcode = match register {
+            1 => 0x01,
+            2 => 0x31,
+            3 => 0x11,
+            _ => -1
+        }
+        if opcode < 0 || value < 0 || value > 255 {
+            return Result.err({ code = "VALIDATION", message = "Give status register 1, 2 or 3 and a byte." })
+        }
+        return self.write_command({ opcode, value }, 1000)
+    }
+
+    fn erase_at(opcode: integer, size: integer, address: integer, timeoutMs: integer) -> Result<boolean, JtagErrorInfo> {
+        if address < 0 || address > 0xFFFFFF || address % size != 0 {
+            return Result.err({ code = "VALIDATION", message = "The erase address must be a 24-bit multiple of " .. tostring(size) .. "." })
+        }
+        let erased = self.write_command({ opcode, (address >> 16) & 0xFF, (address >> 8) & 0xFF, address & 0xFF }, timeoutMs)
+        if erased.isErr() {
+            return erased
+        }
+        return self.expect_blank(address)
+    }
+
+    // A protected part ignores an erase without reporting it, so look at the first bytes.
+    fn expect_blank(address: integer) -> Result<boolean, JtagErrorInfo> {
+        let start = self.read_bytes(address, 16)
+        if start.isErr() {
+            return Result.err(start.issue())
+        }
+        for value in start.value() {
+            if value != 0xFF {
+                return Result.err({ code = "DEVICE_MISMATCH", message = "The area is not blank after the erase. It may be write protected." })
+            }
+        }
+        return Result.ok(true)
+    }
+
+    // 4 KiB
+    fn erase_sector(address: integer) -> Result<boolean, JtagErrorInfo> {
+        return self.erase_at(0x20, 0x1000, address, 1000)
+    }
+
+    // 32 KiB
+    fn erase_half_block(address: integer) -> Result<boolean, JtagErrorInfo> {
+        return self.erase_at(0x52, 0x8000, address, 4000)
+    }
+
+    // 64 KiB
+    fn erase_block(address: integer) -> Result<boolean, JtagErrorInfo> {
+        return self.erase_at(0xD8, 0x10000, address, 5000)
+    }
+
+    // Erases everything. This can take minutes on a large part.
+    fn erase_chip() -> Result<boolean, JtagErrorInfo> {
+        let erased = self.write_command({ 0xC7 }, 400000)
+        if erased.isErr() {
+            return erased
+        }
+        return self.expect_blank(0)
+    }
+
+    fn power_down() -> Result<boolean, JtagErrorInfo> {
+        return self.bus.transfer({ 0xB9 }).map((_) => true)
+    }
+
+    fn wake() -> Result<boolean, JtagErrorInfo> {
+        let sent = self.bus.transfer({ 0xAB })
+        jtag.sleep(1.0)
+        return sent.map((_) => true)
     }
 }
 

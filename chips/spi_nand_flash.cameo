@@ -1,0 +1,153 @@
+// SPI NAND flash driver (W25N, GD5F, MT29F SPI and compatible, with 2048-byte pages and 64 pages per block).
+// Many parts power up with every block protected: call unlock before erasing or programming.
+//
+//   let nand = create_spi_nand(jtag.chip_spi("spiNand").value())
+
+let PAGE = 2048
+let PAGES_PER_BLOCK = 64
+
+export record SpiNandFlash {
+    bus: CameoSpiBus
+
+    // Checks the wiring by reset, ID and status. Pass -1 for an ID byte that may have any value.
+    fn verify_copper(mfg: integer, device: integer) -> Result<SpiNandReport, JtagErrorInfo> {
+        return self.bus.verify_nand(mfg, device)
+    }
+
+    fn read_id() -> Result<List<integer>, JtagErrorInfo> {
+        return self.bus.transfer({ 0x9F, 0 }, 3)
+    }
+
+    fn reset() -> Result<integer, JtagErrorInfo> {
+        let sent = self.bus.transfer({ 0xFF })
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        return self.wait_ready()
+    }
+
+    // Feature registers: 0xA0 protection, 0xB0 configuration, 0xC0 status.
+    fn read_feature(register: integer) -> Result<integer, JtagErrorInfo> {
+        return self.bus.transfer({ 0x0F, register }, 1).map((rx) => rx[0])
+    }
+
+    fn write_feature(register: integer, value: integer) -> Result<boolean, JtagErrorInfo> {
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let sent = self.bus.transfer({ 0x1F, register, value })
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        let after = self.read_feature(register)
+        if after.isErr() {
+            return Result.err(after.issue())
+        }
+        if after.value() != value {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "The feature register did not take the new value. Check the WP# pin." })
+        }
+        return Result.ok(true)
+    }
+
+    fn unlock() -> Result<boolean, JtagErrorInfo> {
+        return self.write_feature(0xA0, 0x00)
+    }
+
+    // Waits until the part is idle and returns the status register.
+    fn wait_ready() -> Result<integer, JtagErrorInfo> {
+        for tries = 1, 200 {
+            let status = self.read_feature(0xC0)
+            if status.isErr() || (status.value() & 0x01) == 0 {
+                return status
+            }
+            jtag.sleep(1.0)
+        }
+        return Result.err({ code = "OUTCOME_UNKNOWN", message = "The NAND is still busy. Read the page back before writing again." })
+    }
+
+    // Raw bytes of one page. Columns from 2048 up are the spare area.
+    fn read_page(page: integer, column: integer, length: integer) -> Result<List<integer>, JtagErrorInfo> {
+        if page < 0 || page > 0xFFFFFF || column < 0 || length < 1 || column + length > PAGE + 256 {
+            return Result.err({ code = "VALIDATION", message = "The page, column or length is out of range." })
+        }
+        let loaded = self.bus.transfer({ 0x13, (page >> 16) & 0xFF, (page >> 8) & 0xFF, page & 0xFF })
+        if loaded.isErr() {
+            return loaded
+        }
+        let ready = self.wait_ready()
+        if ready.isErr() {
+            return Result.err(ready.issue())
+        }
+        return self.bus.transfer({ 0x03, column >> 8, column & 0xFF, 0 }, length)
+    }
+
+    // On-die ECC result of the last page read: 0 clean, 1 corrected, 2 or more needs the datasheet and usually means data loss.
+    fn ecc_status() -> Result<integer, JtagErrorInfo> {
+        return self.read_feature(0xC0).map((status) => (status >> 4) & 0x03)
+    }
+
+    fn is_bad_block(block: integer) -> Result<boolean, JtagErrorInfo> {
+        return self.read_page(block * PAGES_PER_BLOCK, PAGE, 1).map((rx) => rx[0] != 0xFF)
+    }
+
+    // Refuses protected parts and, unless told otherwise, blocks marked bad.
+    fn may_change(block: integer, ignoreBadBlock: boolean) -> Result<boolean, JtagErrorInfo> {
+        let allowed = jtag.require_flash_write()
+        if allowed.isErr() {
+            return allowed
+        }
+        let protection = self.read_feature(0xA0)
+        if protection.isErr() {
+            return Result.err(protection.issue())
+        }
+        if (protection.value() & 0x78) != 0 {
+            return Result.err({ code = "VALIDATION", message = "The NAND is write protected. Call unlock first." })
+        }
+        if ignoreBadBlock {
+            return Result.ok(true)
+        }
+        let bad = self.is_bad_block(block)
+        if bad.isErr() {
+            return bad
+        }
+        if bad.value() {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "Block " .. tostring(block) .. " is marked bad, so nothing was changed." })
+        }
+        return Result.ok(true)
+    }
+
+    fn erase_block(block: integer, ignoreBadBlock: boolean) -> Result<boolean, JtagErrorInfo> {
+        let ok = self.may_change(block, ignoreBadBlock)
+        if ok.isErr() {
+            return ok
+        }
+        let page = block * PAGES_PER_BLOCK
+        let enabled = self.bus.transfer({ 0x06 })
+        if enabled.isErr() {
+            return Result.err(enabled.issue())
+        }
+        let sent = self.bus.transfer({ 0xD8, (page >> 16) & 0xFF, (page >> 8) & 0xFF, page & 0xFF })
+        if sent.isErr() {
+            return Result.err(sent.issue())
+        }
+        let status = self.wait_ready()
+        if status.isErr() {
+            return Result.err(status.issue())
+        }
+        if (status.value() & 0x04) != 0 {
+            return Result.err({ code = "DEVICE_MISMATCH", message = "The NAND reports that erasing block " .. tostring(block) .. " failed." })
+        }
+        return Result.ok(true)
+    }
+
+    // Programs part of one blank page and reads it back. Program the pages of a block in ascending order.
+    fn program_page(page: integer, column: integer, data: {integer}, ignoreBadBlock: boolean) -> Result<SpiNandProgramSummary, JtagErrorInfo> {
+        // The bus call itself refuses a protected part or a block marked bad.
+        return self.bus.program_nand_page(page, column, data, false, false, ignoreBadBlock)
+    }
+}
+
+export fn create_spi_nand(bus: CameoSpiBus) -> SpiNandFlash {
+    return SpiNandFlash { bus = bus }
+}
