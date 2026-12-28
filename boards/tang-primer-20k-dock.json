@@ -1,6 +1,6 @@
 {
   "name": "tang-primer-20k-dock",
-  "description": "Sipeed Tang Primer 20K Dock (Gowin GW2A-LV18PG256): 6 active-low user LEDs, 5 pushbuttons, UART, onboard FT2232/BL702 JTAG. Locks 27 MHz clock and DDR3 pins in the safety fence.",
+  "description": "Sipeed Tang Primer 20K Dock (Gowin GW2A-LV18PG256): 6 active-low user LEDs, 5 pushbuttons, UART, onboard FT2232/BL702 JTAG. 32 Mbit SPI NOR configuration flash. Locks the 27 MHz clock, DDR3, JTAG, configuration, button and Ethernet receive pins in the safety fence.",
   "defaultProbe": "ftdi://ft2232/A",
   "defaultClockHz": 6000000,
   "targetRefDes": "U1",
@@ -26,7 +26,11 @@
     "F7", "A4", "D6", "F8", "C4", "E6", "B1", "D8", "A5", "F9", "K3", "B7", "A3", "C8",
     "H4", "D3", "H5", "R4", "R6", "L2", "P5", "G1", "K5",
     "G5", "F5", "F4", "F3", "E2", "C1", "E1", "B3", "M3", "K4", "N2", "L1", "P4", "H3", "R1", "M2",
-    "G2", "G3", "J5", "K6", "J1", "J3", "J2", "R3", "B9"
+    "G2", "G3", "J5", "K6", "J1", "J3", "J2", "R3", "B9",
+    // JTAG (TDI, TCK, TMS, TDO) and configuration (RECONFIG_N, MODE0, MODE1, MODE2).
+    "A6", "A7", "B8", "C6", "B10", "M16", "B16", "C15",
+    // Driven by something else on the board: buttons, SD card detect, UART receive, Ethernet clock, receive data and carrier.
+    "T10", "T3", "T2", "D7", "C7", "D15", "T13", "A9", "F15", "C9", "M6"
   ],
   "forbiddenNets": [
     "VCC_3V3",
@@ -34,5 +38,10 @@
     "VCC_1V0",
     "GND",
     "CLK_27M"
-  ]
+  ],
+  "devices": {
+    // The flash the FPGA boots from. Pins are MCS_N, MCLK, MO and MI in Gowin's PBGA256 package data.
+    // Add "expectedId" once the check has read the ID on your board.
+    "spiNor": { "cs": "M9", "clk": "L10", "mosi": "R10", "miso": "P10" }
+  }
 }

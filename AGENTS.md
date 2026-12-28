@@ -1,5 +1,7 @@
 # JTAGForge development instructions
 
+Read `docs/CONTINUE.md` first: it says where the work stands and what is next. Update it in every commit.
+
 ## Licensing
 
 - JTAGForge is clean-room MIT. Never copy or link code from GPL projects (for example OpenTraceJTAG).
