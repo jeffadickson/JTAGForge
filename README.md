@@ -21,6 +21,8 @@ dotnet test JTAGForge.slnx -c Release --no-build
 dotnet run --project src/JTAGForge.Cli -c Release -- info --json
 ```
 
+To continue the development work, start with [docs/CONTINUE.md](docs/CONTINUE.md).
+
 ## Design highlights
 
 - Typed railroad commands (`Result<T, JtagError>`), shared by CLI, MCP and SDK.

@@ -44,6 +44,8 @@ public class Phase6HardwareAndTangDockTests
         Assert.IsType<JtagError.SafetyViolation>(Err(fence.CheckCanDrive("CLK27")));
         Assert.IsType<JtagError.SafetyViolation>(Err(fence.CheckCanDrive("F7"))); // DDR3 A0
         Assert.IsType<JtagError.SafetyViolation>(Err(fence.CheckCanDrive("B9"))); // DDR3 RESET#
+        Assert.All(["C6", "B10", "T10", "A9"], pin => Assert.IsType<JtagError.SafetyViolation>(Err(fence.CheckCanDrive(pin)))); // TDO, RECONFIG_N, button, PHY clock
+        Assert.Equal(("M9", "L10", "R10", "P10"), (def.Devices?.SpiNor?.Cs, def.Devices?.SpiNor?.Clk, def.Devices?.SpiNor?.Mosi, def.Devices?.SpiNor?.Miso));
     }
 
     /// <verifies id="JF-LANG-001"/>
@@ -88,6 +90,9 @@ public class Phase6HardwareAndTangDockTests
         DiscoveredDevice tap = Assert.Single(devices);
         Assert.Equal(0x0000081Bu, tap.IdCode);
         Assert.Equal("TANG_PRIMER_20K_DOCK_BENCH", tap.MatchedEntity);
+
+        // The described flash resolves against the model. Nothing is modelled behind the pins, so the check must fail.
+        Assert.IsType<JtagError.DeviceMismatch>(Err(await client.VerifySpiNorAsync()));
 
         // Also run a fast GPIO LED toggle script over the live TCP XVC socket!
         const string quickLedScript = """

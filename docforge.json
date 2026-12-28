@@ -28,6 +28,7 @@
     { "title": "Cameo-JTAG Language Guide", "path": "cameo-jtag-guide.md" },
     { "title": "External Chip Library", "path": "device-library.md" },
     { "title": "CLI & MCP Reference", "path": "cli-and-mcp.md" },
-    { "title": "Requirements & Verification", "path": "requirements.md" }
+    { "title": "Requirements & Verification", "path": "requirements.md" },
+    { "title": "How to Pick Up This Work", "path": "CONTINUE.md" }
   ]
 }

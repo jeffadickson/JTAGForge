@@ -103,7 +103,7 @@ is exact, so on a worn part a single flipped bit fails it.
 
 ## Running on a physical Tang Primer 20K Dock (Phase 6)
 
-1. Download the official vendor Gowin `GW2A-LV18PG256` `.bsd` file from Gowin's support database or Gowin EDA install.
+1. Get the official Gowin `GW2A-LV18PG256` `.bsd` file (login needed, not part of Gowin EDA) and put libusb on `PATH`; [How to pick up this work](CONTINUE.md) has the steps.
 2. Verify USB probe detection and chain IDCODE (`0x0000081B`):
    ```text
    jtagforge probe scan --json
@@ -117,5 +117,5 @@ is exact, so on a worn part a single flipped bit fails it.
 By default `jtagforge mcp` pins `simulated://tang-primer-20k`; pass `--board copper-bench`
 to pin `simulated://copper-bench` (and `--enable-extest` to allow `copper.*` tools). The
 bench BSDLs (`gw2a_18_pg256_bench.bsd` and `fpga_copper_bench.bsd`) are clean-room
-hand-written models, not vendor files. All current evidence is **simulated**, not physical
-bench hardware results.
+hand-written models, not vendor files. Never use them on a real board. All current evidence is **simulated**, except that
+the IDCODE `0x0000081B` was read from a physical Tang Primer 20K Dock.
